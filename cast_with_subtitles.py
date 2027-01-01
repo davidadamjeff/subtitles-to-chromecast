@@ -68,6 +68,18 @@ def convert(source, outputs):
         Path(f"{vtt}.part").rename(vtt)
 
 
+def belongs(side, video, videos):
+    """Whether a subtitle file is for this video: it has the video's name, perhaps with more after it.
+
+    'Show 10.srt' is not for 'Show 1', and 'Film Part Two.srt' not for 'Film' if there is a 'Film Part Two' as well.
+    """
+    def fits(v):
+        rest = side.stem[len(v.stem):]
+        return side.stem.startswith(v.stem) and not rest[:1].isalnum()
+
+    return fits(video) and not any(len(v.stem) > len(video.stem) and fits(v) for v in videos)
+
+
 def subtitles(video, broken=None):
     """Return [(language, label, vtt_path, position)] for embedded tracks and .srt/.vtt files beside the video.
 
@@ -94,14 +106,17 @@ def subtitles(video, broken=None):
             todo.append((["-map", f"0:{s['index']}"], vtt))
     if todo:
         convert(video, todo)
-    for side in sorted(video.parent.iterdir()):
-        if side.suffix.lower() in SIDE_FILES and side.name.startswith(video.stem):
+    beside = sorted(video.parent.iterdir())
+    videos = [f for f in beside if f.suffix.lower() in VIDEOS]
+    for side in beside:
+        if side.suffix.lower() in SIDE_FILES and belongs(side, video, videos):
             position += 1
-            st = side.stat()
-            vtt = out / f"{side.name}.{st.st_size}.{st.st_mtime_ns}.vtt"
-            lang = side.stem[len(video.stem):].strip(". ") or "und"
-            name = side.name if lang == "und" or lang.isdigit() else f"{LANGUAGES.get(lang, lang)} ({side.suffix} file)"
+            tag = side.stem[len(video.stem):].strip(". ") or "und"
+            lang = tag.lower()
+            name = side.name if lang == "und" or lang.isdigit() else f"{LANGUAGES.get(lang, tag)} ({side.suffix} file)"
             try:
+                st = side.stat()
+                vtt = out / f"{side.name}.{st.st_size}.{st.st_mtime_ns}.vtt"
                 if not vtt.exists():
                     convert(side, [([], vtt)])
                 found.append((lang, name, vtt, position))
@@ -337,7 +352,7 @@ def choose_video(app, a, state, vlc):
             head.append((CONTINUE, "Continue last video", f"{ui.clock(last[1]['position'])} @ {last[0].stem}"))
         if state.given:
             at = f"{ui.clock(a.start)} @ " if a.start else ""
-            head.append((GIVEN, "Fetch from VLC" if a.sub_number or a.start else "Chosen video", at + state.given.stem))
+            head.append((GIVEN, "Fetch from VLC" if a.from_vlc or a.sub_number else "Chosen video", at + state.given.stem))
         if opened and opened != state.given:
             head.append((FROM_VLC, "Fetch from VLC", opened.stem))
         elif vlc and not (videos or head):
@@ -395,24 +410,29 @@ def video_in_vlc():
     return next((f for f in videos if f.is_file()), None)
 
 
-def take_over_from_vlc(video):
-    """Stop the video in VLC and return its position in seconds, or None if VLC didn't say.
+def tell_vlc(command):
+    """Send VLC an AppleScript command. The first time, macOS asks whether Terminal may control VLC."""
+    return subprocess.run(["/usr/bin/osascript", "-e", f'tell application "VLC" to {command}'],
+                          capture_output=True, text=True, timeout=60).stdout.strip()
 
-    The first time, macOS asks whether Terminal may control VLC.
-    """
-    def ask(command):
-        return subprocess.run(["/usr/bin/osascript", "-e", f'tell application "VLC" to {command}'],
-                              capture_output=True, text=True, timeout=60)
 
+def position_in_vlc(video):
+    """Return how far the video has come in VLC, in seconds, or None if VLC didn't say."""
     try:
-        name = ask("get name of current item").stdout.strip()
-        position = ask("get current time").stdout.strip()
+        name = tell_vlc("get name of current item")
+        position = tell_vlc("get current time")
         if unicodedata.normalize("NFC", name) not in [unicodedata.normalize("NFC", n) for n in (video.name, video.stem)]:
             return None
-        ask("stop")
         return max(int(position), 0)
     except (subprocess.TimeoutExpired, ValueError):
         return None
+
+
+def stop_vlc():
+    try:
+        tell_vlc("stop")
+    except subprocess.TimeoutExpired:
+        pass
 
 
 def search_title(video):
@@ -524,8 +544,8 @@ def first_subtitle(app, video, subs, code, number, language, last):
     Returns None if the user backed out and SEARCH for an online search.
     """
     if code:
-        found = next((i for i, s in enumerate(subs, 1) if s[0] == code), 0)
-        if not found and code != "none":
+        found = next((i for i, s in enumerate(subs, 1) if s[0].lower() == code.lower()), 0)
+        if not found and code.lower() != "none":
             raise Problem(f"No '{code}' subtitle. Available: {', '.join(s[0] for s in subs) or 'none'}")
         return found
     options = [("Off", "")] + [(s[1], "") for s in subs] + [(f"Search online for {search_title(video)}", "opens Google in your browser")]
@@ -552,10 +572,11 @@ def choose_start(app, video, given, source):
     return None if picked is None else [at for at, _ in places][picked] if picked < len(places) else 0
 
 
-def play(app, cast, base, video, subs, active, start, seconds, back):
+def play(app, cast, base, video, subs, active, start, seconds, back, started=lambda: None):
     """Play one video until it ends or the user goes back. Returns None if it ended, otherwise the position.
 
     The position is saved whenever the TV reports it, so it survives the computer or the TV being switched off.
+    Calls started() once the TV is playing.
     """
     mc = cast.media_controller
     tracks = [{"trackId": i, "type": "TEXT", "subtype": "SUBTITLES", "name": s[1], "language": s[0],
@@ -578,6 +599,7 @@ def play(app, cast, base, video, subs, active, start, seconds, back):
         mc.enable_subtitle(number) if number else mc.disable_subtitle()
 
     app.wait(f"Starting {video.stem} …", begin)
+    started()
     if active:
         show(active)
     began = asked = time.time()
@@ -647,6 +669,31 @@ def run(app, a):
         tv = choose_tv(app, None, True)
 
 
+def stop_tv(app, cast, base, interrupted):
+    """Close the player on the TV, unless something else has been started on it since, and disconnect.
+
+    interrupted means that the user left while the video was starting.
+    """
+    try:
+        # The TV may still be opening its player: wait for that, or it stays open.
+        began = time.time()
+        while interrupted and cast.app_id != pychromecast.APP_MEDIA_RECEIVER and time.time() - began < 15:
+            try:
+                app.waiting(int((time.time() - began) * 10), "Stopping the TV …")
+            except (OSError, ValueError):
+                pass  # the window is gone
+            time.sleep(0.1)
+        # When interrupted while starting, the TV may still report what it played before.
+        playing = cast.media_controller.status.content_id
+        if cast.app_id == pychromecast.APP_MEDIA_RECEIVER and (interrupted or not playing or playing.startswith(base)):
+            cast.quit_app()
+            time.sleep(1)
+    except pychromecast.error.PyChromecastError:
+        pass  # lost contact, so there is nothing left to stop
+    finally:
+        cast.disconnect()
+
+
 def watch(app, a, tv, state, vlc):
     """Choose and play videos on one TV. Returns True when done, or False to go back to choosing the TV."""
     tv_name, model, ip, port, _ = tv
@@ -654,7 +701,7 @@ def watch(app, a, tv, state, vlc):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.connect((ip, port))
         my_ip = s.getsockname()[0]
-    cast, starting, files, server = None, False, {}, serve_on(my_ip)
+    cast, starting, files, server = None, threading.Event(), {}, serve_on(my_ip)
     server.files = files
     base = f"http://{my_ip}:{server.server_address[1]}"
     language, rounds = None, 0
@@ -671,7 +718,7 @@ def watch(app, a, tv, state, vlc):
             if how == CONTINUE and seen:
                 start = seen["position"]
             elif not from_vlc:
-                start = choose_start(app, video, start, "where VLC was" if number else "given with --start")
+                start = choose_start(app, video, start, "where VLC was" if a.from_vlc or number else "given with --start")
                 if start is None:
                     continue
             last = seen["subtitle"] if seen else None
@@ -694,13 +741,15 @@ def watch(app, a, tv, state, vlc):
                 continue
             language = subs[active - 1][0] if active else language
             if from_vlc:
-                at = app.wait("Asking VLC where you are …", lambda: take_over_from_vlc(video))
+                at = app.wait("Asking VLC where you are …", lambda: position_in_vlc(video))
                 if at is None:
                     app.notice("VLC didn't say how far you've come. Allow Terminal to control VLC in System Settings > "
                                "Privacy & Security > Automation.", ok=False, then="continue")
                 start = choose_start(app, video, at, "where VLC was")
                 if start is None:
                     continue
+                if at is not None:
+                    app.wait("Stopping VLC …", stop_vlc)
             rounds += 1
             files[f"/{rounds}/video.mp4"] = (video, "video/mp4")
             for i, s in enumerate(subs, 1):
@@ -708,14 +757,13 @@ def watch(app, a, tv, state, vlc):
             if not cast:
                 cast = pychromecast.get_chromecast_from_host((ip, port, None, None, tv_name))
                 app.wait(f"Connecting to {tv_name} …", lambda: cast.wait(timeout=15))
-            starting = True
+            starting.set()
             position = play(app, cast, f"{base}/{rounds}", video, subs, active, start, a.seconds,
-                            "stop, back to videos")
-            starting = False
+                            "stop, back to videos", starting.clear)
             files.clear()  # the TV is done with them
             if a.seconds:
                 return True
-            a.start = a.sub = a.sub_number = None
+            a.start = a.sub = a.sub_number = a.from_vlc = None
             if how == GIVEN and FOLDER in video.parents:
                 state.given = None  # it is in the list
             if position is None and not from_vlc:
@@ -733,18 +781,13 @@ def watch(app, a, tv, state, vlc):
                 break
             except KeyboardInterrupt:
                 interrupted = True
-        if cast:
-            # Stopped while the TV was still opening its player: wait for that, or it stays open.
-            waited = time.time()
-            while starting and cast.app_id != pychromecast.APP_MEDIA_RECEIVER and time.time() - waited < 5:
-                time.sleep(0.25)
-            # Leave the TV alone if something else has been started on it since.
-            playing = cast.media_controller.status.content_id
-            if cast.app_id == pychromecast.APP_MEDIA_RECEIVER and (not playing or playing.startswith(base)):
-                cast.quit_app()
-                time.sleep(1)
-            cast.disconnect()
-        server.shutdown()
+        try:
+            if cast:
+                # A closed window can show up as a failed write too, so only the TV's own failures don't count.
+                failed = isinstance(sys.exc_info()[1], (Problem, pychromecast.error.PyChromecastError))
+                stop_tv(app, cast, base, starting.is_set() and not failed)
+        finally:
+            server.shutdown()
         if interrupted:
             raise KeyboardInterrupt
         on_stop(before)
@@ -757,6 +800,7 @@ def main():
     p.add_argument("--tv", help="part of the TV's name, or its IP address")
     p.add_argument("--sub", help="language code such as eng or swe, or none")
     p.add_argument("--sub-number", type=int, help="subtitle by position, 1 = first (used by the VLC extension)")
+    p.add_argument("--from-vlc", action="store_true", help="the video was open in VLC (used by the VLC extension)")
     p.add_argument("--start", type=float, help="offer to continue from this many seconds in")
     p.add_argument("--seconds", type=float, help="stop after this many seconds (for testing)")
     a = p.parse_args()

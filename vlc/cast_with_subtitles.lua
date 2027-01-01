@@ -40,7 +40,7 @@ local function cast()
   if ext ~= "mp4" and ext ~= "m4v" then return "Only .mp4 and .m4v videos can be cast." end
   if not exists(LAUNCHER) then return "The launcher is missing: " .. LAUNCHER end
 
-  local args = { quote(LAUNCHER), quote(path) }
+  local args = { quote(LAUNCHER), quote(path), "--from-vlc" }
   local seconds = math.floor((vlc.var.get(input, "time") or 0) / 1000000)
   if seconds > 10 then
     args[#args + 1] = "--start"

@@ -80,7 +80,7 @@ If yours isn't found, give its IP address: `--tv 192.168.1.50`. Esc in the video
 
 Put videos in the `Chromecast` folder and double-click `Cast with subtitles.command`. Pick a TV, a video and a subtitle.
 
-It also works from a terminal, with part of a video's name or the full path of a video anywhere on the Mac:
+It also works from a terminal, with part of a video's name or the path of a video anywhere on the Mac:
 
 ```bash
 "./Cast with subtitles.command" "Inventor" --sub eng --tv "Living Room"
@@ -110,7 +110,7 @@ video's name, so it's there next time too. Nothing is downloaded automatically.
 ## Use from VLC
 
 Open a video and choose VLC > Extensions > Cast with subtitles. Playback in VLC stops, and the launcher opens in a
-Terminal window with the video at the top of the list as **Fetch from VLC**. Pick it to continue from where VLC was. The
+Terminal window with the video already selected in the list, as **Fetch from VLC**. Press Enter to continue from where VLC was. The
 subtitle you had on in VLC is suggested.
 
 It works the other way around too, and without the extension: when VLC has a video open, **Fetch from VLC** shows up in
@@ -162,7 +162,7 @@ If you downloaded this as a ZIP, macOS may block the first double-click. Allow i
 
 - Mac, and Linux as an experiment. Windows isn't supported.
 - `.mp4` and `.m4v` only, with codecs the Chromecast can play itself (H.264 and AAC are safe).
-- Text subtitles only: embedded tracks, or `.srt`/`.vtt` files next to the video whose names start with the video's name.
+- Text subtitles only: embedded tracks, or `.srt`/`.vtt` files next to the video with the video's name, such as `Video.srt` or `Video.eng.srt`.
 - IPv4 only, on purpose: casting to a Chromecast over IPv6 can fail.
 - While a video plays, it and its subtitles are served over plain HTTP to the local network.
 
