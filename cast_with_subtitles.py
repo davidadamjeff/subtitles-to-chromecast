@@ -277,8 +277,14 @@ def unfold(videos, unfolded):
     return rows
 
 
+FROM_VLC, CONTINUE = "from VLC", "continue"
+
+
 def choose_video(app, a, state, vlc):
-    """Let the user pick a video, unfolding folders on the way. Returns (video, True if it is VLC's), or None."""
+    """Let the user pick a video, unfolding folders on the way. Returns (video, how), or None.
+
+    how is FROM_VLC or CONTINUE for the rows at the top, and None for a video picked from the list.
+    """
     while True:
         videos = find_videos(a.video)
         if not videos and not vlc:
@@ -304,13 +310,21 @@ def choose_video(app, a, state, vlc):
             options.append(("  " * depth + mark + name, detail))
         paths = [path for _, path, _ in rows]
         selected = paths.index(state.at) if state.at in paths else 0
+        head, opened = [], video_in_vlc() if vlc else None
+        last = None if a.video else history.last(videos)
         if vlc:
-            opened = video_in_vlc()
-            options.insert(0, ("Fetch from VLC" + (f": {opened.stem}" if opened else ""),
-                               "continue from there" if opened else "no video open right now"))
-            paths.insert(0, None)
-            selected = 0 if len(paths) == 1 or (opened and not state.at) else selected + 1
-        picked = app.menu("What do you want to watch?", options, selected, "back to TVs", zero=vlc, tree=True)
+            head.append((FROM_VLC, "Fetch from VLC", opened.stem if opened else "no video open right now"))
+        if last:
+            head.append((CONTINUE, "Continue last video", f"{ui.clock(last[1]['position'])} @ {last[0].stem}"))
+        if state.at in paths:
+            selected += len(head)
+        else:
+            # Suggest what is open in VLC, then the last video, then the first in the list.
+            selected = 0 if opened or not (paths or last) else len(head) - bool(last)
+        options = [h[1:] for h in head] + options
+        paths = [None] * len(head) + paths
+        picked = app.menu("What do you want to watch?", options, selected, "back to TVs", zero=vlc, tree=True,
+                          head=len(head))
         if picked is None:
             return None
         folding = picked < 0
@@ -322,14 +336,17 @@ def choose_video(app, a, state, vlc):
             if inside:
                 state.unfolded.discard(inside)
                 state.at = inside
+        elif path is None and head[picked][0] == CONTINUE:
+            state.at = last[0]
+            return last[0], CONTINUE
         elif path is None:
             video = video_in_vlc()
             if video:
-                return video, True
+                return video, FROM_VLC
             app.notice("VLC has no .mp4 or .m4v video open. Open one and try again.", ok=False)
         elif path.suffix.lower() in VIDEOS and not path.is_dir():
             state.at = path
-            return path, False
+            return path, None
         else:
             state.at = path
             state.unfolded ^= {path}
@@ -573,21 +590,26 @@ def watch(app, a, tv, only, state, vlc):
     language, rounds, resume = None, 0, None
     try:
         while True:
-            picked = (only, False) if only else choose_video(app, a, state, vlc)
+            picked = (only, None) if only else choose_video(app, a, state, vlc)
             if not picked:
                 return False
-            video, from_vlc = picked
-            start = resume
+            video, how = picked
+            from_vlc = how == FROM_VLC
+            seen = history.get(video)
+            start = seen["position"] if how == CONTINUE and seen else resume
             if start is None and not from_vlc:
                 start = choose_start(app, video, a.start, "where VLC was" if a.sub_number else "given with --start")
                 if start is None:
                     if only:
                         return False
                     continue
-            seen = history.get(video)
             last = seen["subtitle"] if seen else None
             subs = app.wait("Preparing subtitles …", lambda: subtitles(video))
-            active = first_subtitle(app, video, subs, a, language, last)
+            names = ["Off"] + [s[1] for s in subs]
+            if how == CONTINUE and last in names:
+                active = names.index(last)
+            else:
+                active = first_subtitle(app, video, subs, a, language, last)
             while active == SEARCH:
                 known = {s[2] for s in subs}
                 if search_online(app, video):

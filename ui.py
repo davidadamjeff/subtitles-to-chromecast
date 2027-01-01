@@ -108,12 +108,12 @@ class App:
         k = self.keys.pop(0) if self.keys else ""
         return KEYS.get(k, k.lower())
 
-    def menu(self, question, options, selected=0, back="back", zero=False, update=True, tree=False):
+    def menu(self, question, options, selected=0, back="back", zero=False, update=True, tree=False, head=0):
         """Let the user pick one of [(label, detail)]. Returns its index, or None for Esc.
 
         Esc goes back one step; on the first screen, where back is None, it does nothing. Q raises Quit.
 
-        Rows are numbered from 1, or from 0 with zero, which sets the first row apart. Typing a number picks that
+        Rows are numbered from 1, or from 0 with zero. The first head rows are set apart. Typing a number picks that
         row: at once if no longer number could be meant, otherwise after a short pause.
 
         In a tree, Left returns -1 - index, to fold the folder there, instead of going back.
@@ -129,15 +129,18 @@ class App:
             room = min(cols, 100) - 8 - digits
             show = max(3, min(len(options), rows - 15))
             top = min(max(selected - show // 2, 0), len(options) - show) if len(options) > show else 0
-            labels = min(max(width(o[0]) for o in options), room - 12)
+            # The rows set apart get a label column of their own.
+            columns = [min(max((width(o[0]) for o in part), default=0), room - 12)
+                       for part in (options[:head], options[head:])]
             body = [f"  {bold(question)}", ""]
             for i, (label, detail) in list(enumerate(options))[top:top + show]:
+                labels = columns[i >= head]
                 text = fit(label, labels)
                 text += " " * (labels - width(text) + 3)
                 number = f"{i + first}.".rjust(digits + 1)
                 body.append(f"  {accent(f'❯ {number} {text}') if i == selected else f'  {dim(number)} {text}'}"
                             f"{dim(fit(detail, max(room - labels - 3, 1)))}")
-                if zero and i == 0:
+                if i == head - 1:
                     body.append("")
             self.draw(body, hints, f"{selected + first}/{last}" if len(options) > show else "")
             k = self.key(0.8 if typed else 1)

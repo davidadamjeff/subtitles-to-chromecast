@@ -33,15 +33,26 @@ def get(video):
     return entry if isinstance(entry, dict) and entry.get("position") else None
 
 
+def last(videos):
+    """Return (video, its entry) for the one watched last that isn't finished and still exists, or None."""
+    for name, entry in sorted(read().items(), key=lambda e: e[1].get("when", 0), reverse=True):
+        # It may have been moved since, so also look among the given videos.
+        for video in [Path(entry.get("path", "")), *videos]:
+            if name.startswith(video.name + "|") and video.is_file() and key(video) == name and entry.get("position"):
+                return video, entry
+    return None
+
+
 def save(video, position, duration, subtitle):
-    """Remember the position. The first minute and the end credits don't count as being in the middle."""
+    """Remember the position. The first minute and the last 5% don't count as being in the middle."""
     if position < 60:
         return
-    if duration and position > duration - max(60, duration * 0.04):
+    if duration and position > duration - max(60, duration * 0.05):
         forget(video)
         return
     entries = read()
-    entries[key(video)] = {"position": round(position), "subtitle": subtitle, "when": round(time.time())}
+    entries[key(video)] = {"position": round(position), "subtitle": subtitle, "when": round(time.time()),
+                           "path": str(video)}
     write(entries)
 
 

@@ -22,8 +22,12 @@ brew install uv ffmpeg && git clone https://github.com/davidadamjeff/subtitles-t
 The launcher and your videos then live in `Movies/Chromecast`. If VLC is installed, its extension is added too; restart
 VLC to see it. If you install VLC later, or move the folder, run `install.sh` in the folder again.
 
+**The first time you use it, macOS may ask whether Terminal can have access** to your local network, and sometimes to a
+folder or to VLC. Choose Allow: without the local network, it can't find the TV. [What each question is for](#permissions).
+
 To uninstall, delete the folder and
-`~/Library/Application Support/org.videolan.vlc/lua/extensions/cast_with_subtitles.lua`.
+`~/Library/Application Support/org.videolan.vlc/lua/extensions/cast_with_subtitles.lua`. Saved positions are in
+`~/Library/Application Support/subtitles-to-chromecast`.
 
 ## Choosing the TV
 
@@ -50,9 +54,12 @@ again folds it. ← folds the folder you are in.
 
 ### Continue where you stopped
 
-The launcher remembers how far you've come in each video, even if the Mac or TV is switched off, and asks next time
-whether to continue or start over. Coming from VLC, you can also continue from where VLC was. The list is kept only on your Mac, in
-`~/Library/Application Support/subtitles-to-chromecast/positions.json`. Delete the file to forget everything.
+**Continue last video**, at the top of the list, resumes the last video you didn't finish, with the same subtitle. If
+you pick a video you've started before, you're asked whether to continue or start over. Coming from VLC, you can also
+continue from where VLC was. The last 5% of a video counts as finished.
+
+Positions are saved while you watch, so they survive the Mac or TV being switched off. They are kept only on your Mac,
+in `~/Library/Application Support/subtitles-to-chromecast/positions.json`. Delete the file to forget everything.
 
 ### No subtitle?
 
@@ -93,7 +100,11 @@ download the new one instead.
 
 ## Permissions
 
-No administrator rights, Accessibility or Screen Recording access are needed. Depending on the Mac, macOS may ask:
+No administrator rights, Accessibility or Screen Recording access are needed. (Installing Homebrew itself does ask for
+an administrator password.)
+
+Depending on the Mac, macOS may ask about the following. If you said no by mistake, change it in System Settings >
+Privacy & Security.
 
 - **Terminal wants to find devices on your local network:** needed to find the Chromecast and send it the video.
 - **Terminal wants to access your Downloads, Desktop or Documents folder:** only if the videos or this
