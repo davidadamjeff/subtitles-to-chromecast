@@ -1,6 +1,6 @@
 # For AI agents
 
-Subtitles to Chromecast plays local `.mp4`/`.m4v` videos on a Chromecast with their subtitles. macOS, and Linux as an
+Subtitles to Chromecast plays local `.mp4`, `.m4v` and `.mkv` videos on a Chromecast with their subtitles. macOS, and Linux as an
 experiment without the VLC parts. It is a
 terminal program for a person to use: install it and check it, but don't start playback on someone's TV unless they ask.
 
@@ -18,6 +18,7 @@ one direct dependency, `pychromecast`, which `uv` fetches from PyPI along with w
 | `ui.py` | The terminal interface. Uses AppleScript to close the launcher's own Terminal window |
 | `update.py` | `git fetch` and a fast-forward merge from this repo's `main`, then restarts |
 | `history.py` | Saves how far each video was watched |
+| `mkv.py` | Repackages `.mkv` videos as temporary `.mp4` files with ffmpeg, and removes them after playing |
 | `settings.py` | Reads `settings.txt` in this folder, and creates it with the defaults on the first start |
 | `vlc/cast_with_subtitles.lua` | VLC extension. Writes a small script and opens it in Terminal to hand over the video |
 

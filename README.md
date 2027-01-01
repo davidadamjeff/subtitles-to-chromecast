@@ -190,7 +190,10 @@ If you downloaded this as a ZIP, macOS may block the first double-click. Allow i
 ## Limits
 
 - Mac, and Linux as an experiment. Windows isn't supported.
-- `.mp4` and `.m4v` only, with codecs the Chromecast can play itself (H.264 and AAC are safe).
+- `.mp4`, `.m4v` and `.mkv` only, with codecs the Chromecast can play itself (H.264 and AAC are safe).
+- The Chromecast can't read `.mkv`, so the launcher first repackages it as a temporary `.mp4`. Picture and sound are copied
+  as they are, which usually takes seconds. It needs as much free disk space as the video, and the copy is removed
+  after playing. An `.mkv` with only Dolby or DTS sound can't be played.
 - Text subtitles only: embedded tracks, or `.srt`/`.vtt` files in the same folder as the video.
 - IPv4 only, on purpose: casting to a Chromecast over IPv6 can fail.
 - While a video plays, it and its subtitles are served over plain HTTP to the local network.

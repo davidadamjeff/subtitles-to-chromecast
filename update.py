@@ -4,7 +4,7 @@ from pathlib import Path
 
 import system
 
-VERSION = "v1.13"
+VERSION = "v1.14"
 REPO = "github.com/davidadamjeff/subtitles-to-chromecast"
 FOLDER = Path(__file__).resolve().parent
 LAUNCHER = FOLDER / system.LAUNCHER

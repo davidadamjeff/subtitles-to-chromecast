@@ -37,7 +37,7 @@ local function cast()
   local path = vlc.strings.make_path(item:uri())
   if not path or not exists(path) then return "Only videos stored on this Mac can be cast." end
   local ext = (path:match("%.([^./]+)$") or ""):lower()
-  if ext ~= "mp4" and ext ~= "m4v" then return "Only .mp4 and .m4v videos can be cast." end
+  if ext ~= "mp4" and ext ~= "m4v" and ext ~= "mkv" then return "Only .mp4, .m4v and .mkv videos can be cast." end
   if not exists(LAUNCHER) then return "The launcher is missing: " .. LAUNCHER end
 
   local args = { quote(LAUNCHER), quote(path), "--from-vlc" }

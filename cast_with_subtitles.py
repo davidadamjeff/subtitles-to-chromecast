@@ -17,6 +17,7 @@ from pychromecast.discovery import CastBrowser, SimpleCastListener
 
 sys.dont_write_bytecode = True
 import history
+import mkv
 import settings
 import system
 import ui
@@ -25,7 +26,8 @@ import update
 CACHE = system.CACHE
 LAST_TV = CACHE / "last-tv.txt"
 FFMPEG, FFPROBE = shutil.which("ffmpeg"), shutil.which("ffprobe")
-VIDEOS, SIDE_FILES = (".mp4", ".m4v"), (".srt", ".vtt")
+VIDEOS, SIDE_FILES = (".mp4", ".m4v", ".mkv"), (".srt", ".vtt")
+FORMATS = ".mp4, .m4v or .mkv"
 SEARCH = -1
 STYLE = {"backgroundColor": "#00000000", "foregroundColor": "#FFFFFFFF", "edgeType": "OUTLINE",
          "edgeColor": "#000000FF", "fontScale": 1.0}
@@ -63,14 +65,14 @@ def convert(source, outputs):
     cmd = [FFMPEG, "-v", "error", "-y", *(["-f", source.suffix[1:].lower().replace("vtt", "webvtt"), "-i", "pipe:0"]
                                           if side else ["-nostdin", "-i", str(source)])]
     for mapping, vtt in outputs:
-        cmd += [*mapping, "-c:s", "webvtt", "-f", "webvtt", f"{vtt}.part"]
+        cmd += [*mapping, "-c:s", "webvtt", "-f", "webvtt", f"{vtt}.{os.getpid()}.part"]
     if subprocess.run(cmd, input=read_text(source).encode() if side else b"", capture_output=True).returncode:
         raise Problem(f"Couldn't read the subtitles in {source.name}.")
     # ffmpeg turns a file that isn't subtitles, such as a web page, into an empty list without complaining.
-    if side and "-->" not in Path(f"{outputs[0][1]}.part").read_text(encoding="utf-8"):
+    if side and "-->" not in Path(f"{outputs[0][1]}.{os.getpid()}.part").read_text(encoding="utf-8"):
         raise Problem(f"There are no subtitles in {source.name}.")
     for _, vtt in outputs:
-        Path(f"{vtt}.part").rename(vtt)
+        Path(f"{vtt}.{os.getpid()}.part").rename(vtt)
 
 
 def language_name(code):
@@ -128,6 +130,7 @@ def subtitles(video, broken=None):
         capture_output=True, text=True, check=True).stdout)
     found, todo, seen = [], [], {}
     position = 0
+    codes = [s.get("tags", {}).get("language", "und") for s in info.get("streams", [])]
     for position, s in enumerate(info.get("streams", []), 1):
         if s.get("codec_name") not in ("mov_text", "subrip", "ass", "ssa", "webvtt"):
             continue
@@ -135,7 +138,14 @@ def subtitles(video, broken=None):
         seen[lang] = seen.get(lang, 0) + 1
         vtt = out / f"{s['index']}.vtt"
         name = LANGUAGES.get(lang, "Unknown language" if lang == "und" else lang)
-        found.append((lang, name if seen[lang] == 1 else f"{name} {seen[lang]}", vtt, position))
+        title = s.get("tags", {}).get("title", "").strip()
+        if codes.count(lang) > 1 and title:
+            name = f"{name} ({title[:40]})"
+        elif s.get("disposition", {}).get("forced"):
+            name += " (forced)"
+        if seen[lang] > 1 and (not title or name in [f[1] for f in found]):
+            name += f" {seen[lang]}"
+        found.append((lang, name, vtt, position))
         if not vtt.exists():
             todo.append((["-map", f"0:{s['index']}"], vtt))
     if todo:
@@ -348,7 +358,7 @@ def one_video(text):
         return None
     video = Path(text).resolve()
     if video.suffix.lower() not in VIDEOS:
-        raise Problem(f"Only .mp4 and .m4v videos can be cast, not {video.name}.")
+        raise Problem(f"Only {FORMATS} videos can be cast, not {video.name}.")
     return video
 
 
@@ -380,7 +390,7 @@ def choose_video(app, a, state, vlc):
         videos = find_videos(a.video)
         last = history.last(videos)
         if not (videos or vlc or state.given or last):
-            raise Problem(f"Put .mp4 or .m4v videos in {' or '.join(map(str, settings.folders))} first.")
+            raise Problem(f"Put {FORMATS} videos in {' or '.join(map(str, settings.folders))} first.")
         if a.video and state.unfolded <= set(settings.folders):
             state.unfolded = {p for v in videos for p in v.parents}
         rows = unfold(videos, state.unfolded)
@@ -392,7 +402,9 @@ def choose_video(app, a, state, vlc):
         options = []
         for depth, path, count in rows:
             if count is None:
-                mark, name, detail = "  " if folders else "", path.stem, state.lengths[path]
+                mark, detail = "  " if folders else "", state.lengths[path]
+                twins = sum(v.with_suffix("") == path.with_suffix("") for v in videos) > 1
+                name = path.name if twins else path.stem
                 seen = history.get(path)
                 if seen:
                     detail += f" · stopped at {ui.clock(seen['position'])}"
@@ -410,7 +422,7 @@ def choose_video(app, a, state, vlc):
         if opened and opened != state.given:
             head.append((FROM_VLC, "Fetch from VLC", opened.stem))
         elif vlc and not (videos or head):
-            head.append((FROM_VLC, "Fetch from VLC", "open an .mp4 or .m4v video there first"))
+            head.append((FROM_VLC, "Fetch from VLC", f"open an {FORMATS} video there first"))
         keys = [h[0] for h in head] + paths
         if state.at in keys:
             selected = keys.index(state.at)
@@ -447,7 +459,7 @@ def choose_video(app, a, state, vlc):
             video = video_in_vlc()
             if video:
                 return video, FROM_VLC
-            app.notice("VLC has no .mp4 or .m4v video open. Open one and try again.", ok=False)
+            app.notice(f"VLC has no {FORMATS} video open. Open one and try again.", ok=False)
         elif path.suffix.lower() in VIDEOS and not path.is_dir():
             state.at = path
             return path, None
@@ -627,6 +639,27 @@ def choose_start(app, video, given, source):
     return None if picked is None else [at for at, _ in places][picked] if picked < len(places) else 0
 
 
+def repackage(app, video, tracks):
+    """Make a temporary .mp4 of an .mkv, showing how far it has come. Returns the mkv.Copy, or None for Esc."""
+    copy = mkv.Copy(video, FFMPEG, *tracks)
+    try:
+        frame = 0
+        while (done := copy.done()) is not None:
+            app.waiting(frame, f"Repackaging {video.stem} …",
+                        [f"{done:.0%} · The Chromecast can't read .mkv, so this makes a temporary .mp4."], "back")
+            frame += 1
+            key = app.key(0.1)
+            if key == "q":
+                raise ui.Quit
+            if key in ("esc", "left"):
+                copy.remove()
+                return None
+        return copy
+    except BaseException:
+        copy.remove()
+        raise
+
+
 def play(app, cast, base, video, subs, active, start, seconds, back, started=lambda: None):
     """Play one video until it ends or the user goes back. Returns None if it ended, otherwise the position.
 
@@ -721,6 +754,7 @@ def run(app, a):
         a.video = None
     find_videos(a.video)  # complains right away if nothing matches
     vlc = system.MAC and not a.video and any((f / "VLC.app").exists() for f in (Path("/Applications"), Path.home() / "Applications"))
+    mkv.clean_up()
     missing = [str(f) for f in settings.folders if not f.is_dir()]
     if missing:
         app.notice(f"Can't find {' or '.join(missing)}. Is the disk connected? The folders are set in {settings.FILE.name}.",
@@ -774,7 +808,7 @@ def watch(app, a, tv, state, vlc):
     server.files = files
     secret = secrets.token_urlsafe(12)  # so that others on the network can't guess the address
     base = f"http://{my_ip}:{server.server_address[1]}/{secret}"
-    language, rounds = settings.subtitle, 0
+    language, rounds, copy = settings.subtitle, 0, None
     try:
         while True:
             picked = choose_video(app, a, state, vlc)
@@ -792,6 +826,13 @@ def watch(app, a, tv, state, vlc):
                 if start is None:
                     continue
             last = seen["subtitle"] if seen else None
+            tracks = None
+            if video.suffix.lower() == ".mkv":
+                try:
+                    tracks = app.wait("Reading the video …", lambda: mkv.streams(video, FFPROBE))
+                except mkv.Unplayable as e:
+                    app.notice(e, ok=False)
+                    continue
             broken = []
             subs = app.wait("Preparing subtitles …", lambda: subtitles(video, broken))
             if broken:
@@ -818,10 +859,17 @@ def watch(app, a, tv, state, vlc):
                 start = choose_start(app, video, at, "where VLC was")
                 if start is None:
                     continue
-                if at is not None:
-                    app.wait("Stopping VLC …", stop_vlc)
+            if tracks:
+                try:
+                    copy = repackage(app, video, tracks)
+                except mkv.Unplayable as e:
+                    app.notice(e, ok=False)
+                if not copy:
+                    continue
+            if from_vlc and at is not None:
+                app.wait("Stopping VLC …", stop_vlc)
             rounds += 1
-            files[f"/{secret}/{rounds}/video.mp4"] = (video, "video/mp4")
+            files[f"/{secret}/{rounds}/video.mp4"] = (copy.path if copy else video, "video/mp4")
             for i, s in enumerate(subs, 1):
                 files[f"/{secret}/{rounds}/{i}.vtt"] = (s[2], "text/vtt; charset=utf-8")
             if not cast:
@@ -831,6 +879,9 @@ def watch(app, a, tv, state, vlc):
             position = play(app, cast, f"{base}/{rounds}", video, subs, active, start, a.seconds,
                             "stop, back to videos", starting.clear)
             files.clear()  # the TV is done with them
+            if copy:
+                copy.remove()
+                copy = None
             if a.seconds:
                 return True
             a.start = a.sub = a.sub_number = a.from_vlc = None
@@ -858,6 +909,8 @@ def watch(app, a, tv, state, vlc):
                 stop_tv(app, cast, base, starting.is_set() and not failed)
         finally:
             server.shutdown()
+            if copy:
+                copy.remove()
         if interrupted:
             raise KeyboardInterrupt
         on_stop(before)
