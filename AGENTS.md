@@ -1,6 +1,7 @@
 # For AI agents
 
-Subtitles to Chromecast plays local `.mp4`/`.m4v` videos on a Chromecast with their subtitles. macOS only. It is a
+Subtitles to Chromecast plays local `.mp4`/`.m4v` videos on a Chromecast with their subtitles. macOS, and Linux as an
+experiment without the VLC parts. It is a
 terminal program for a person to use: install it and check it, but don't start playback on someone's TV unless they ask.
 
 ## Review it first
@@ -10,8 +11,9 @@ one direct dependency, `pychromecast`, which `uv` fetches from PyPI along with w
 
 | File | What to look at |
 |---|---|
-| `install.sh` | Checks for `uv` and ffmpeg, and asks before installing them with Homebrew. Copies the VLC extension into place, if VLC is installed |
-| `Cast with subtitles.command` | Starts the launcher through `uv` |
+| `install.sh` | Checks for `uv` and ffmpeg, and asks before installing them with Homebrew (on Linux it only shows how). Copies the VLC extension into place, if VLC is installed |
+| `Cast with subtitles.command`, `cast-with-subtitles` | Start the launcher through `uv`, on a Mac and on Linux |
+| `system.py` | What differs between the two: folders, opening the browser |
 | `cast_with_subtitles.py` | Finds the TV, converts subtitles with ffmpeg, runs the web server the TV reads from. Uses `lsof` to see what VLC has open, and AppleScript to read its position and stop it |
 | `ui.py` | The terminal interface. Uses AppleScript to close the launcher's own Terminal window |
 | `update.py` | `git fetch` and a fast-forward merge from this repo's `main`, then restarts |
@@ -20,13 +22,14 @@ one direct dependency, `pychromecast`, which `uv` fetches from PyPI along with w
 
 What you should find:
 
-- **Network:** it talks to Chromecasts on the local network. While the launcher is open, a web server on the Mac's local
+- **Network:** it talks to Chromecasts on the local network. While the launcher is open, a web server on the computer's local
   address, on a random port, serves the videos picked in that session and their subtitles, and nothing else. It uses
   plain HTTP without a password, so others on the same network could fetch them if they knew the address.
-- **Internet:** PyPI, through `uv`, for the dependency; `uv` also downloads Python if the Mac has no 3.11 or later.
+- **Internet:** PyPI, through `uv`, for the dependency; `uv` also downloads Python if there is no 3.11 or later.
   GitHub, only when the user presses U and agrees to update, which then runs the new code. Google, only when the user picks Search online, which opens a search for the video's name in the browser.
   There is no telemetry.
-- **Files written:** `~/Library/Caches/subtitles-to-chromecast`, `~/Library/Application Support/subtitles-to-chromecast`,
+- **Files written:** `~/Library/Caches/subtitles-to-chromecast`, `~/Library/Application Support/subtitles-to-chromecast`
+  (on Linux `~/.cache` and `~/.local/share`),
   the VLC extension, `uv`'s own cache, and subtitles the user chooses to add, next to the video. Existing files next to a video are never
   replaced.
 - **Rights:** no `sudo`, no login item, no background service.
@@ -35,7 +38,7 @@ Report what you found, including anything that doesn't match this list. If somet
 
 ## Install
 
-1. Check that it is a Mac, and that `uv`, `ffmpeg` and `ffprobe` are there. If not, `brew install uv ffmpeg` is the
+1. Check that it is a Mac (for Linux, follow "Linux (experimental)" in `README.md` instead), and that `uv`, `ffmpeg` and `ffprobe` are there. If not, `brew install uv ffmpeg` is the
    simplest way. Without Homebrew, ask the user how they want to install them: installing Homebrew needs their password.
 2. Put the folder where the user wants it. Videos go in the same folder. Don't overwrite a folder that already exists.
 

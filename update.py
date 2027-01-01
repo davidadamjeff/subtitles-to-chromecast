@@ -2,10 +2,12 @@
 import os, re, shutil, subprocess
 from pathlib import Path
 
-VERSION = "v1.6"
+import system
+
+VERSION = "v1.7"
 REPO = "github.com/davidadamjeff/subtitles-to-chromecast"
 FOLDER = Path(__file__).resolve().parent
-LAUNCHER = FOLDER / "Cast with subtitles.command"
+LAUNCHER = FOLDER / system.LAUNCHER
 EXTENSION = Path.home() / "Library/Application Support/org.videolan.vlc/lua/extensions/cast_with_subtitles.lua"
 
 

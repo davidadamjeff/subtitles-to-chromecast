@@ -1,8 +1,10 @@
-"""Remembers how far each video was watched, in a small file on this Mac."""
+"""Remembers how far each video was watched, in a small file on this computer."""
 import json, time
 from pathlib import Path
 
-FILE = Path.home() / "Library/Application Support/subtitles-to-chromecast/positions.json"
+import system
+
+FILE = system.DATA / "positions.json"
 KEEP = 500  # videos
 
 

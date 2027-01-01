@@ -1,6 +1,6 @@
 # Subtitles to Chromecast
 
-Play local videos on a Chromecast **with their subtitles**, from a Mac.
+Play local videos on a Chromecast **with their subtitles**, from a Mac. [Linux](#linux-experimental) is experimental.
 
 VLC 3 currently drops subtitles when casting to a Chromecast
 ([VLC issue #19310](https://code.videolan.org/videolan/vlc/-/work_items/19310), marked as fixed for VLC 4). This sends
@@ -48,6 +48,27 @@ of it, and tell me what you found. If it looks safe, ask me for a go-ahead, then
 
 [AGENTS.md](AGENTS.md) tells the agent what to review, what the code should and shouldn't do, and how to install it.
 
+### Linux (experimental)
+
+The launcher also has a Linux version, but it hasn't been tried on a real Linux computer yet.
+[Tell me how it goes](https://github.com/davidadamjeff/subtitles-to-chromecast/issues). You need `git` and `bash`:
+
+```bash
+git clone https://github.com/davidadamjeff/subtitles-to-chromecast.git ~/Videos/Chromecast && ~/Videos/Chromecast/install.sh
+```
+
+The installer shows how to get uv and ffmpeg if they're missing. Put videos in `~/Videos/Chromecast` and start it with:
+
+```bash
+~/Videos/Chromecast/cast-with-subtitles
+```
+
+- The VLC extension and **Fetch from VLC** are only on the Mac for now.
+- If no TV is found, or the video doesn't start, a firewall may be blocking the TV. With `ufw`, let it through with its
+  IP address: `sudo ufw allow from 192.168.1.50`.
+- Saved positions are in `~/.local/share/subtitles-to-chromecast`, and temporary files in
+  `~/.cache/subtitles-to-chromecast`.
+
 ## Choosing the TV
 
 The launcher looks for Chromecasts on the network. If it finds several, it asks which one to use and suggests the
@@ -77,13 +98,13 @@ Press `0` for **Continue last video**, which resumes the last video you didn't f
 pick a video you've started before, you're asked whether to continue or start over. The last 5% of a video counts as
 finished.
 
-Positions are saved while you watch, so they survive the Mac or TV being switched off. They are kept only on your Mac,
-in `~/Library/Application Support/subtitles-to-chromecast/positions.json`. Delete the file to forget everything.
+Positions are saved while you watch, so they survive the Mac or TV being switched off. They are kept only on your
+computer, on a Mac in `~/Library/Application Support/subtitles-to-chromecast/positions.json`. Delete the file to forget everything.
 
 ### No subtitle?
 
-The subtitle menu always has **Search online**. It opens a web search for the video in your browser. Download an
-`.srt` or `.zip`, and the launcher spots it in Downloads and offers to use it. It is saved next to the video under the
+The subtitle menu always has **Search online**. It opens a Google search for the video's name and "subtitles" in your
+browser. Pick a site yourself and download an `.srt` or `.zip`, and the launcher spots it in Downloads and offers to use it. It is saved next to the video under the
 video's name, so it's there next time too. Nothing is downloaded automatically.
 
 ## Use from VLC
@@ -139,7 +160,7 @@ If you downloaded this as a ZIP, macOS may block the first double-click. Allow i
 
 ## Limits
 
-- Mac only for now. Windows and Linux aren't supported.
+- Mac, and Linux as an experiment. Windows isn't supported.
 - `.mp4` and `.m4v` only, with codecs the Chromecast can play itself (H.264 and AAC are safe).
 - Text subtitles only: embedded tracks, or `.srt`/`.vtt` files next to the video whose names start with the video's name.
 - IPv4 only, on purpose: casting to a Chromecast over IPv6 can fail.

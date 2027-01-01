@@ -16,11 +16,12 @@ from pychromecast.discovery import CastBrowser, SimpleCastListener
 
 sys.dont_write_bytecode = True
 import history
+import system
 import ui
 import update
 
 FOLDER = Path(__file__).resolve().parent
-CACHE = Path.home() / "Library/Caches/subtitles-to-chromecast"
+CACHE = system.CACHE
 LAST_TV = CACHE / "last-tv.txt"
 FFMPEG, FFPROBE = shutil.which("ffmpeg"), shutil.which("ffprobe")
 VIDEOS, SIDE_FILES = (".mp4", ".m4v"), (".srt", ".vtt")
@@ -218,7 +219,7 @@ def choose_tv(app, wanted, ask):
                 raise Problem(f"No TV called '{wanted}'. Found: {', '.join(t[0] for t in tvs) or 'none'}")
         tvs = named
     while not tvs:
-        if app.notice("No Chromecast with a screen answered. Check that it's on and on the same network as this Mac.",
+        if app.notice("No Chromecast with a screen answered. Check that it's on and on the same network as this computer.",
                       ok=False, then="search again") == "q":
             raise ui.Quit
         tvs = app.wait("Looking for Chromecasts …", find_tvs)
@@ -425,7 +426,7 @@ def recent(folder, since):
 def downloads(video, since):
     """Return subtitle files that appeared after the given time, newest first, as [(name, path, name in zip)]."""
     found = []
-    for folder in {video.parent, Path.home() / "Downloads"}:
+    for folder in {video.parent, system.downloads()}:
         entries = recent(folder, since)
         # Safari unpacks archives into a folder of their own.
         entries += [f for e in entries if e.is_dir() for f in recent(e, 0)]
@@ -472,7 +473,9 @@ def search_online(app, video):
     """Open a web search for the video's subtitles and pick up the file the user downloads. True if one was added."""
     since = time.time()
     query = quote_plus(f"{search_title(video)} subtitles srt opensubtitles")
-    subprocess.run(["/usr/bin/open", f"https://www.google.com/search?q={query}"], check=False)
+    if not system.open_url(f"https://www.google.com/search?q={query}"):
+        app.notice("Couldn't open your browser.", ok=False)
+        return False
     frame, ignored = 0, set()
     while True:
         new = [] if frame % 10 else [d for d in downloads(video, since) if d[1:] not in ignored]
@@ -489,7 +492,7 @@ def search_online(app, video):
                     ignored.add(new[picked][1:])
                     continue
             ignored.update(d[1:] for d in new)
-        app.waiting(frame, f"Searching the web for {search_title(video)}",
+        app.waiting(frame, f"Searching Google for {search_title(video)}",
                     ["Download an .srt or .zip file in your browser.", "It shows up here by itself."], "back")
         frame += 1
         key = app.key(0.1)
@@ -510,7 +513,7 @@ def first_subtitle(app, video, subs, code, number, language, last):
         if not found and code != "none":
             raise Problem(f"No '{code}' subtitle. Available: {', '.join(s[0] for s in subs) or 'none'}")
         return found
-    options = [("Off", "")] + [(s[1], "") for s in subs] + [(f"Search online for {search_title(video)}", "opens your browser")]
+    options = [("Off", "")] + [(s[1], "") for s in subs] + [(f"Search online for {search_title(video)}", "opens Google in your browser")]
     default = next((i for i, s in enumerate(subs, 1) if s[0] == language), 1 if subs else 0)
     default = next((i for i, o in enumerate(options[:-1]) if o[0] == last), default)
     default = next((i for i, s in enumerate(subs, 1) if s[3] == number), default)
@@ -537,7 +540,7 @@ def choose_start(app, video, given, source):
 def play(app, cast, base, video, subs, active, start, seconds, back):
     """Play one video until it ends or the user goes back. Returns None if it ended, otherwise the position.
 
-    The position is saved whenever the TV reports it, so it survives the Mac or the TV being switched off.
+    The position is saved whenever the TV reports it, so it survives the computer or the TV being switched off.
     """
     mc = cast.media_controller
     tracks = [{"trackId": i, "type": "TEXT", "subtype": "SUBTITLES", "name": s[1], "language": s[0],
@@ -553,7 +556,7 @@ def play(app, cast, base, video, subs, active, start, seconds, back):
             if mc.status.content_id == f"{base}/video.mp4" and mc.status.player_state in ("PLAYING", "PAUSED"):
                 return
             time.sleep(0.5)
-        raise Problem(f"The TV did not start playing ({mc.status.player_state}, {mc.status.idle_reason}).")
+        raise Problem(f"The TV did not start playing ({mc.status.player_state}, {mc.status.idle_reason}).{system.FIREWALL}")
 
     def show(number):
         mc.update_status()
@@ -617,7 +620,7 @@ def run(app, a):
     if given:
         a.video = None
     find_videos(a.video)  # complains right away if nothing matches
-    vlc = not a.video and any((f / "VLC.app").exists() for f in (Path("/Applications"), Path.home() / "Applications"))
+    vlc = system.MAC and not a.video and any((f / "VLC.app").exists() for f in (Path("/Applications"), Path.home() / "Applications"))
     state = argparse.Namespace(unfolded=set(), lengths={}, at=GIVEN, given=given)
     tv = choose_tv(app, a.tv, False)
     while not watch(app, a, tv, state, vlc):
@@ -727,7 +730,7 @@ def main():
     on_stop(leave)
     try:
         if not (FFMPEG and FFPROBE):
-            raise Problem("ffmpeg is missing. Install it with: brew install ffmpeg")
+            raise Problem("ffmpeg is missing. Run install.sh in this folder to install it.")
         if not sys.stdin.isatty():
             raise Problem("Run this in a terminal window.")
         with ui.App("Subtitles to Chromecast", update.VERSION, ["", update.REPO], update.offer) as app:
