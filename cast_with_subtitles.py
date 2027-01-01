@@ -297,7 +297,8 @@ def choose_video(app, a, state, vlc):
     """
     while True:
         videos = find_videos(a.video)
-        if not videos and not vlc and not state.given:
+        last = history.last(videos)
+        if not (videos or vlc or state.given or last):
             raise Problem(f"Put .mp4 or .m4v videos in {FOLDER} first.")
         if a.video and not state.unfolded:
             state.unfolded = {p for v in videos for p in v.parents}
@@ -320,7 +321,6 @@ def choose_video(app, a, state, vlc):
             options.append(("  " * depth + mark + name, detail))
         paths = [path for _, path, _ in rows]
         head, opened = [], video_in_vlc() if vlc else None
-        last = history.last(videos)
         if last:
             head.append((CONTINUE, "Continue last video", f"{ui.clock(last[1]['position'])} @ {last[0].stem}"))
         if state.given:
@@ -334,8 +334,11 @@ def choose_video(app, a, state, vlc):
         if state.at in keys:
             selected = keys.index(state.at)
         else:
-            # Suggest what is open in VLC, then the last video, then the first in the list.
+            # Suggest what is open in VLC, then the last video, then the first in the list. After a search, suggest
+            # the first match instead.
             selected = len(head) - 1 if opened and opened != state.given else 0
+            if a.video:
+                selected = len(head) + next(i for i, (_, _, count) in enumerate(rows) if count is None)
         picked = app.menu("What do you want to watch?", [h[1:] for h in head] + options, selected, "back to TVs",
                           zero=bool(last), tree=True, head=len(head),
                           changed=(lambda: video_in_vlc() != opened) if vlc else None)

@@ -50,7 +50,7 @@ of it, and tell me what you found. If it looks safe, ask me for a go-ahead, then
 
 ### Linux (experimental)
 
-The launcher also has a Linux version, but it hasn't been tried on a real Linux computer yet.
+The launcher also runs on Linux. It is tested on Ubuntu 22.04 and 26.04, but not yet with a real Chromecast from Linux.
 [Tell me how it goes](https://github.com/davidadamjeff/subtitles-to-chromecast/issues). You need `git` and `bash`:
 
 ```bash
