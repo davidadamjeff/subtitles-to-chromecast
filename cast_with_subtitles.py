@@ -2,17 +2,18 @@
 # requires-python = ">=3.11"
 # dependencies = ["pychromecast>=14,<15"]
 # ///
-"""Cast the films in this folder to the TV, with their subtitles as WebVTT (no re-encoding)."""
+"""Cast local films to a Chromecast, with their subtitles as WebVTT (no re-encoding)."""
 import argparse, hashlib, json, os, re, select, socket, subprocess, sys, termios, threading, time, tty
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pychromecast
+import zeroconf
+from pychromecast.discovery import CastBrowser, SimpleCastListener
 
 FOLDER = Path(__file__).resolve().parent
-CACHE = Path.home() / "Library/Caches/cast-fernseher"
-# One line: the Chromecast's IPv4 address or Bonjour hostname (the hostname survives IP changes).
-TV_FILE = FOLDER / "tv-host.txt"
+CACHE = Path.home() / "Library/Caches/subtitles-to-chromecast"
+LAST_TV = CACHE / "last-tv.txt"
 FFMPEG, FFPROBE = "/opt/homebrew/bin/ffmpeg", "/opt/homebrew/bin/ffprobe"
 STYLE = {"backgroundColor": "#00000000", "foregroundColor": "#FFFFFFFF", "edgeType": "OUTLINE",
          "edgeColor": "#000000FF", "fontScale": 1.0}
@@ -131,6 +132,55 @@ def choose(prompt, options, default):
             return int(a) - 1
 
 
+def find_tvs(seconds=3):
+    """Return the cast devices with a screen on this network, as [(name, model, ip, port, id)].
+
+    Only IPv4 addresses are used: casting to a Chromecast's IPv6 address can fail.
+    """
+    zc = zeroconf.Zeroconf(ip_version=zeroconf.IPVersion.V4Only)
+    browser = CastBrowser(SimpleCastListener(), zc)
+    browser.start_discovery()
+    time.sleep(seconds)
+    tvs = []
+    for d in list(browser.devices.values()):
+        if d.cast_type in ("audio", "group"):
+            continue
+        for service in d.services:
+            info = zc.get_service_info("_googlecast._tcp.local.", getattr(service, "name", None) or "", timeout=2000)
+            ipv4 = info.parsed_addresses(zeroconf.IPVersion.V4Only) if info else []
+            if ipv4:
+                tvs.append((d.friendly_name or ipv4[0], d.model_name or "Chromecast", ipv4[0], info.port, str(d.uuid)))
+                break
+    tvs.sort()
+    browser.stop_discovery()
+    zc.close()
+    return tvs
+
+
+def choose_tv(wanted):
+    """Pick a TV by name or address if given, the only one if there is one, otherwise ask."""
+    print("Looking for Chromecasts …")
+    tvs = find_tvs()
+    if wanted:
+        named = [t for t in tvs if wanted.lower() in t[0].lower()]
+        if not named:
+            try:
+                return wanted, "Chromecast", socket.gethostbyname(wanted), 8009, None
+            except OSError:
+                sys.exit(f"No TV called '{wanted}'. Found: {', '.join(t[0] for t in tvs) or 'none'}")
+        tvs = named
+    if not tvs:
+        sys.exit("No Chromecast with a screen found on this network. Try --tv with its IP address.")
+    if len(tvs) == 1:
+        return tvs[0]
+    last = LAST_TV.read_text().strip() if LAST_TV.exists() else ""
+    default = next((i for i, t in enumerate(tvs, 1) if t[4] == last), 1)
+    tv = tvs[choose("Play on", [f"{t[0]} ({t[1]})" for t in tvs], default)]
+    CACHE.mkdir(parents=True, exist_ok=True)
+    LAST_TV.write_text(tv[4])
+    return tv
+
+
 def clock(s):
     s = int(s or 0)
     return f"{s // 3600}:{s // 60 % 60:02}:{s % 60:02}"
@@ -139,6 +189,7 @@ def clock(s):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("film", nargs="?", help="part of the file name, or a full path")
+    p.add_argument("--tv", help="part of the TV's name, or its IP address")
     p.add_argument("--sub", help="language code such as eng or swe, or none")
     p.add_argument("--sub-number", type=int, help="subtitle by position, 1 = first (used by the VLC extension)")
     p.add_argument("--start", type=float, default=0, help="start position in seconds")
@@ -154,6 +205,9 @@ def main():
         films = [f for f in films if a.film.lower() in f.name.lower()]
     if not films:
         sys.exit("No matching film.")
+
+    tv_name, _, ip, port, _ = choose_tv(a.tv)
+    print(f"Playing on: {tv_name}\n")
     film = films[0] if len(films) == 1 else films[choose("Film", [f.stem for f in films], 1)]
 
     print("Preparing subtitles …")
@@ -170,14 +224,8 @@ def main():
         active = 0
         print("This film has no subtitles.")
 
-    try:
-        ip = socket.gethostbyname(TV_FILE.read_text().strip())
-    except FileNotFoundError:
-        sys.exit(f"Write the Chromecast's address in {TV_FILE} first (see README.md).")
-    except OSError:
-        sys.exit("Can't find the TV on this network.")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.connect((ip, 8009))
+        s.connect((ip, port))
         my_ip = s.getsockname()[0]
     files = {"/film.mp4": (film, "video/mp4")}
     files |= {f"/{i}.vtt": (s[2], "text/vtt; charset=utf-8") for i, s in enumerate(subs, 1)}
@@ -187,7 +235,7 @@ def main():
                "trackContentId": f"{base}/{i}.vtt", "trackContentType": "text/vtt"}
               for i, s in enumerate(subs, 1)]
 
-    cast = pychromecast.get_chromecast_from_host((ip, 8009, None, None, "Fernseher"))
+    cast = pychromecast.get_chromecast_from_host((ip, port, None, None, tv_name))
     cast.wait(timeout=15)
     mc = cast.media_controller
     mc.play_media(f"{base}/film.mp4", "video/mp4", title=film.stem, current_time=a.start,
@@ -206,7 +254,7 @@ def main():
 
     if active:
         show(active)
-    print(f"\nPlaying: {film.stem}\nspace pause · ←/→ 30 s · s next subtitle · q stop\n")
+    print(f"\nPlaying: {film.stem} on {tv_name}\nspace pause · ←/→ 30 s · s next subtitle · q stop\n")
 
     began, old = time.time(), None
     if sys.stdin.isatty():

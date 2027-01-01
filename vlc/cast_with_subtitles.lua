@@ -1,14 +1,14 @@
 -- Installed by install.sh, which fills in the launcher path below.
--- Hands the film open in VLC to "Cast Fernseher.command", which plays it on the TV with subtitles.
+-- Hands the film open in VLC to "Cast with subtitles.command", which plays it on a Chromecast with subtitles.
 local LAUNCHER = "@LAUNCHER@"
 local dialog = nil
 
 function descriptor()
   return {
-    title = "Cast with subtitles (Fernseher)",
+    title = "Cast with subtitles",
     version = "1.0",
-    shortdesc = "Cast with subtitles (Fernseher)",
-    description = "Play the open film on the TV, with its subtitles, from the current position.",
+    shortdesc = "Cast with subtitles",
+    description = "Play the open film on a Chromecast, with its subtitles, from the current position.",
     capabilities = {}
   }
 end
@@ -18,7 +18,7 @@ local function quote(s)
 end
 
 local function fail(message)
-  vlc.msg.err("[cast_fernseher] " .. message)
+  vlc.msg.err("[cast_with_subtitles] " .. message)
   dialog = vlc.dialog("Cast with subtitles")
   dialog:add_label(message, 1, 1, 1, 1)
   dialog:add_button("OK", close, 1, 2, 1, 1)
@@ -59,7 +59,7 @@ local function cast()
   end
 
   -- Terminal can't be given arguments, so write a small script and open that.
-  local folder = os.getenv("HOME") .. "/Library/Caches/cast-fernseher"
+  local folder = os.getenv("HOME") .. "/Library/Caches/subtitles-to-chromecast"
   local script = folder .. "/Cast from VLC.command"
   os.execute("/bin/mkdir -p " .. quote(folder))
   local f, err = io.open(script, "w")
@@ -69,7 +69,7 @@ local function cast()
   os.execute("/bin/chmod 700 " .. quote(script))
   vlc.playlist.stop()
   os.execute("/usr/bin/open -a Terminal " .. quote(script))
-  vlc.msg.info("[cast_fernseher] started " .. path)
+  vlc.msg.info("[cast_with_subtitles] started " .. path)
 end
 
 function activate()

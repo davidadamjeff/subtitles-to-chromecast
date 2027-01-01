@@ -4,7 +4,7 @@ set -e
 here="${0:A:h}"
 target="$HOME/Library/Application Support/org.videolan.vlc/lua/extensions"
 mkdir -p "$target"
-LAUNCHER="$here/Cast Fernseher.command" /usr/bin/perl -pe \
+LAUNCHER="$here/Cast with subtitles.command" /usr/bin/perl -pe \
   's/\@LAUNCHER\@/(my $p = $ENV{LAUNCHER}) =~ s{([\\"])}{\\$1}g; $p/e' \
-  "$here/vlc/cast_fernseher.lua" > "$target/cast_fernseher.lua"
-echo "Installed. Restart VLC, then use VLC > Extensions > Cast with subtitles (Fernseher)."
+  "$here/vlc/cast_with_subtitles.lua" > "$target/cast_with_subtitles.lua"
+echo "Installed. Restart VLC, then use VLC > Extensions > Cast with subtitles."

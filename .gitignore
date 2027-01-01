@@ -1,9 +1,9 @@
-# Only the code belongs here: never films, subtitles or the address of the TV.
+# Only the code belongs here: never films or subtitles.
 *
 !.gitignore
 !README.md
-!Cast Fernseher.command
-!cast_fernseher.py
+!Cast with subtitles.command
+!cast_with_subtitles.py
 !install.sh
 !vlc/
-!vlc/cast_fernseher.lua
+!vlc/cast_with_subtitles.lua
