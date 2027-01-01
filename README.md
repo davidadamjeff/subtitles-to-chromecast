@@ -8,10 +8,8 @@ the original file plus the subtitles as WebVTT instead, so nothing is re-encoded
 
 ![The launcher's list of videos, with Continue last video at the top](docs/videos.png)
 
-It works in two ways, and one install covers both:
-
 - **On its own:** double-click the launcher and pick a video. VLC isn't needed.
-- **From VLC:** open a video in VLC and choose Extensions > Cast with subtitles.
+- **From VLC:** open a video in VLC and choose VLC > Extensions > Cast with subtitles.
 
 ## Install
 
@@ -27,70 +25,18 @@ you don't have Homebrew either, it shows how to get it.
 
 On a new Mac, `git` may first ask to install Apple's command line tools. Say yes, then paste the line again.
 
-The launcher and your videos then live in `Movies/Chromecast`. If VLC is installed, its extension is added too; restart
-VLC to see it. If you install VLC later, or move the folder, run `install.sh` in the folder again.
+**Then put a video in `Movies/Chromecast` and double-click `Cast with subtitles.command` there.**
+
+If VLC is installed, its extension is added too; restart VLC to see it. If you install VLC later, or move the folder, run
+`install.sh` in the folder again.
 
 **The first time you use it, macOS may ask whether Terminal can have access** to your local network, and sometimes to a
 folder or to VLC. Choose Allow: without the local network, it can't find the TV. [What each question is for](#permissions).
 
-To uninstall, delete the folder and
-`~/Library/Application Support/org.videolan.vlc/lua/extensions/cast_with_subtitles.lua`. Saved positions are in
-`~/Library/Application Support/subtitles-to-chromecast`.
-
-### Install with an AI agent
-
-Paste this into Claude Code, Codex or another agent that can use your terminal:
-
-```text
-Do a security check of https://github.com/davidadamjeff/subtitles-to-chromecast. Read the code itself before you run any
-of it, and tell me what you found. If it looks safe, ask me for a go-ahead, then install it by following AGENTS.md.
-```
-
-[AGENTS.md](AGENTS.md) tells the agent what to review, what the code should and shouldn't do, and how to install it.
-
-### Linux (experimental)
-
-The launcher also runs on Linux. It is tested on Ubuntu 22.04 and 26.04, but not yet with a real Chromecast from Linux.
-[Tell me how it goes](https://github.com/davidadamjeff/subtitles-to-chromecast/issues). You need `git` and `bash`:
-
-```bash
-git clone https://github.com/davidadamjeff/subtitles-to-chromecast.git ~/Videos/Chromecast && ~/Videos/Chromecast/install.sh
-```
-
-The installer shows how to get uv and ffmpeg if they're missing. Put videos in `~/Videos/Chromecast` and start it with:
-
-```bash
-~/Videos/Chromecast/cast-with-subtitles
-```
-
-- Something wrong? Add `--doctor` to that command to check the setup, and paste the result when you
-  [open an issue](https://github.com/davidadamjeff/subtitles-to-chromecast/issues).
-- The VLC extension and **Fetch from VLC** are only on the Mac for now.
-- If no TV is found, or the video doesn't start, a firewall may be blocking the TV. With `ufw`, let it through with its
-  IP address: `sudo ufw allow from 192.168.1.50`.
-- Saved positions are in `~/.local/share/subtitles-to-chromecast`, and temporary files in
-  `~/.cache/subtitles-to-chromecast`.
-
-## Choosing the TV
-
-The launcher looks for Chromecasts on the network. If it finds several, it asks which one to use and suggests the
-last one you picked; if it finds only one, it uses that. Speakers and speaker groups are left out.
-
-If yours isn't found, give its IP address: `--tv 192.168.1.50`. Esc in the video list takes you back to the TVs.
-
 ## Use on its own
 
-Put videos in the `Chromecast` folder and double-click `Cast with subtitles.command`. Pick a TV, a video and a subtitle.
-To keep videos somewhere else, see [Settings](#settings).
-
-It also works from a terminal, with part of a video's name or the path of a video anywhere on the Mac:
-
-```bash
-"./Cast with subtitles.command" "Inventor" --sub eng --tv "Living Room"
-"./Cast with subtitles.command" "/path/to/video.mp4" --start 600
-```
-
-`--tv` takes part of the TV's name or its IP address. `--sub` takes a language such as `eng`, `en` or `English`, or `none`. `--start` is in seconds.
+Double-click `Cast with subtitles.command`, then pick a video and a subtitle. If you have several Chromecasts, you pick one
+first; Esc in the video list takes you back to them. To keep videos somewhere else, see [Settings](#settings).
 
 Subfolders, such as one per series, show up as rows too. Enter, → or the row's number unfolds a folder, and the same
 again folds it. ← folds the folder you are in.
@@ -98,23 +44,34 @@ again folds it. ← folds the folder you are in.
 ### Continue where you stopped
 
 Press `0` for **Continue last video**, which resumes the last video you didn't finish, with the same subtitle. If you
-pick a video you've started before, you're asked whether to continue or start over. The last 5% of a video counts as
-finished.
+pick a video you've started before, you're asked whether to continue or start over. The first minute
+isn't remembered, and the last 5% (at least a minute) counts as finished.
 
 Positions are saved while you watch, so they survive the Mac or TV being switched off. They are kept only on your
 computer, on a Mac in `~/Library/Application Support/subtitles-to-chromecast/positions.json`. Delete the file to forget everything.
 
 ### Which subtitles are listed
 
-All of them: the ones inside the video, and every `.srt` and `.vtt` file in the same folder, except files named after
-another video there. Files with the video's name, such as `Video.srt` or `Video.en.srt`, come first. If there are several
-videos in the folder, a file that matches none of them is listed but not suggested.
+First the ones inside the video, then files with its name, such as `Video.srt` or `Video.en.srt`, then other `.srt` and
+`.vtt` files in the folder. Files named after another video are left out. If there are several videos in the folder, a file
+that matches none of them is listed but not suggested.
 
 ### No subtitle?
 
 The subtitle menu always has **Search online**. It opens a Google search for the video's name and "subtitles" in your
 browser. Pick a site yourself and download an `.srt` or `.zip`, and the launcher spots it in Downloads and offers to use it. It is saved next to the video under the
 video's name, so it's there next time too. Nothing is downloaded automatically.
+
+### From a terminal
+
+Give part of a video's name or the path of a video anywhere on the Mac:
+
+```bash
+"$HOME/Movies/Chromecast/Cast with subtitles.command" "Inventor" --sub eng --tv "Living Room"
+"$HOME/Movies/Chromecast/Cast with subtitles.command" "/path/to/video.mp4" --start 600
+```
+
+`--tv` takes part of the TV's name, or its IP address if it isn't found. `--sub` takes a language such as `eng`, `en` or `English`, or `none`. `--start` is in seconds.
 
 ## Use from VLC
 
@@ -141,8 +98,8 @@ the launcher's list.
 | U | Check for an update | |
 | Q | Exit | Stop and exit |
 
-Q also closes the Terminal window if you started by double-clicking. Keep the window open and the Mac awake
-while watching.
+Q also closes the Terminal window if you started by double-clicking. Keep the window open,
+and a laptop's lid too, while watching.
 
 ## Settings
 
@@ -169,8 +126,14 @@ What you give on the command line goes before the settings. Updates leave the fi
 ## Updating
 
 Press U (or Ctrl+U) in a menu. If GitHub has a newer version, the launcher shows what's new, and offers to install it and restart. It never
-checks by itself, and never overwrites files you have changed. This needs a copy made with `git clone`; with a ZIP,
+checks by itself, and never overwrites files you have changed in the folder. This needs a copy made with `git clone`; with a ZIP,
 download the new one instead. Earlier versions are in the [changelog](CHANGELOG.md).
+
+### Uninstalling
+
+To uninstall, **move your videos out of the folder first**. Then delete it and
+`~/Library/Application Support/org.videolan.vlc/lua/extensions/cast_with_subtitles.lua`. Saved positions are in
+`~/Library/Application Support/subtitles-to-chromecast`.
 
 ## Permissions
 
@@ -198,6 +161,40 @@ If you downloaded this as a ZIP, macOS may block the first double-click. Allow i
 ```
 
 See [Troubleshooting](docs/troubleshooting.md) for the most common problems.
+
+## Install with an AI agent
+
+Paste this into Claude Code, Codex or another agent that can use your terminal:
+
+```text
+Do a security check of https://github.com/davidadamjeff/subtitles-to-chromecast. Read the code itself before you run any
+of it, and tell me what you found. If it looks safe, ask me for a go-ahead, then install it by following AGENTS.md.
+```
+
+[AGENTS.md](AGENTS.md) tells the agent what to review, what the code should and shouldn't do, and how to install it.
+
+## Linux (experimental)
+
+The launcher also runs on Linux. It is tested on Ubuntu 22.04 and 26.04, but not yet with a real Chromecast from Linux.
+[Tell me how it goes](https://github.com/davidadamjeff/subtitles-to-chromecast/issues). You need `git` and `bash`:
+
+```bash
+git clone https://github.com/davidadamjeff/subtitles-to-chromecast.git ~/Videos/Chromecast && ~/Videos/Chromecast/install.sh
+```
+
+The installer shows how to get uv and ffmpeg if they're missing. Put videos in `~/Videos/Chromecast` and start it with:
+
+```bash
+~/Videos/Chromecast/cast-with-subtitles
+```
+
+- Something wrong? Add `--doctor` to that command to check the setup, and paste the result when you
+  [open an issue](https://github.com/davidadamjeff/subtitles-to-chromecast/issues).
+- The VLC extension and **Fetch from VLC** are only on the Mac for now.
+- If no TV is found, or the video doesn't start, a firewall may be blocking the TV. With `ufw`, let it through with its
+  IP address: `sudo ufw allow from 192.168.1.50`.
+- Saved positions are in `~/.local/share/subtitles-to-chromecast`, and temporary files in
+  `~/.cache/subtitles-to-chromecast`.
 
 ## Limits
 

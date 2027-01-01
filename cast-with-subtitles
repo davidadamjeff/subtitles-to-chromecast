@@ -6,7 +6,10 @@ if ! command -v uv >/dev/null; then
   echo "uv is missing. Run $here/install.sh to see how to install it."
   exit 1
 fi
-printf '\e[H\e[2J\e[90m  Starting …\e[0m\n'
+case "${1:-}" in
+  --doctor|--version|--help|-h) ;;
+  *) printf '\e[H\e[2J\e[90m  Starting …\e[0m\n' ;;
+esac
 run=(uv run --quiet --no-project --script "$here/cast_with_subtitles.py" "$@")
 # Keep the computer awake, where that is allowed.
 awake=(systemd-inhibit --what=idle:sleep "--who=Subtitles to Chromecast" "--why=Playing a video on the TV")

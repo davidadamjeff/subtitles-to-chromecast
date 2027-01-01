@@ -65,10 +65,11 @@ def run(cast):
         say(True, "Settings", settings.FILE.name + ("" if written else " can't be created here, so the defaults are used"))
     except ValueError as e:
         say(False, "Settings", f"{settings.FILE.name} {e}")
+    videos = cast.find_videos(None)
     for folder in settings.folders:
         try:
             os.listdir(folder)
-            count = sum(folder in v.parents for v in cast.find_videos(None))
+            count = sum(folder in v.parents for v in videos)
             say(True if count else None, "Videos", f"{count} in {short(folder)}")
         except OSError as e:
             say(False, "Videos", f"{short(folder)}: {e.strerror}")

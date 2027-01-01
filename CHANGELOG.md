@@ -2,6 +2,15 @@
 
 The newest version is first. Press U in a menu to update, and pick What's new to read this before you do.
 
+## v1.17
+
+- A damaged video, or one that has disappeared, gives a message instead of ending the launcher
+- If ffmpeg is missing, the message stays on screen instead of closing with the window
+- Hidden files that macOS leaves on other disks no longer get in the way of subtitles
+- A downloaded subtitle can't end up with another video
+- Fetch from VLC finds the position also when the video has a title of its own inside
+- `--sub` also applies to Continue last video
+
 ## v1.16
 
 - No more blank screen for half a minute on networks where looking up the computer's name is slow

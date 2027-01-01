@@ -3,7 +3,7 @@
 # dependencies = ["pychromecast>=14,<15"]
 # ///
 """Cast local videos to a Chromecast, with their subtitles as WebVTT (no re-encoding)."""
-import argparse, hashlib, ipaddress, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading
+import argparse, hashlib, ipaddress, itertools, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading
 import time
 import unicodedata, zipfile, zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -90,8 +90,11 @@ def language_in(text):
 
 
 def with_language(subs, code):
-    """Return the number of the subtitle in this language, or None. Forced ones, for signs only, come last."""
-    numbers = [i for i, s in enumerate(subs, 1) if language_name(s[0]) == language_name(code)]
+    """Return the number of the subtitle in this language, or None. Forced ones, for signs only, come last.
+
+    Leaves out files that may be for another video.
+    """
+    numbers = [i for i, s in enumerate(subs, 1) if s[3] and language_name(s[0]) == language_name(code)]
     return min(numbers, key=lambda i: "forced" in subs[i - 1][1].lower(), default=None)
 
 
@@ -127,9 +130,11 @@ def subtitles(video, broken=None):
     st = video.stat()
     out = CACHE / hashlib.sha1(f"{video}{st.st_size}{st.st_mtime_ns}".encode()).hexdigest()[:16]
     out.mkdir(parents=True, exist_ok=True)
-    info = json.loads(subprocess.run(
-        [FFPROBE, "-v", "error", "-select_streams", "s", "-show_streams", "-of", "json", str(video)],
-        capture_output=True, text=True, check=True).stdout)
+    probe = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "s", "-show_streams", "-of", "json", str(video)],
+                           capture_output=True, text=True)
+    if probe.returncode:
+        raise Problem(f"{video.name} can't be read as a video. It may be damaged, or not fully downloaded.")
+    info = json.loads(probe.stdout)
     found, todo, seen = [], [], {}
     position = 0
     codes = [s.get("tags", {}).get("language", "und") for s in info.get("streams", [])]
@@ -152,11 +157,11 @@ def subtitles(video, broken=None):
             todo.append((["-map", f"0:{s['index']}"], vtt))
     if todo:
         convert(video, todo)
-    beside = sorted(video.parent.iterdir())
+    beside = sorted(f for f in video.parent.iterdir() if not hidden(f))
     videos = [f for f in beside if f.suffix.lower() in VIDEOS]
     sides = [f for f in beside if f.suffix.lower() in SIDE_FILES]
     own = [f for f in sides if belongs(f, video, videos)]
-    stray = [f for f in sides if not any(belongs(f, v, videos) for v in videos)]
+    stray = [f for f in sides if all(rest_of_name(f, v) is None for v in videos)]
     for side in own + stray:
         sure = side in own or len(videos) == 1
         position += sure
@@ -493,9 +498,10 @@ def tell_vlc(command):
 def position_in_vlc(video):
     """Return how far the video has come in VLC, in seconds, or None if VLC didn't say."""
     try:
-        name = tell_vlc("get name of current item")
+        # The name is the title inside the video if it has one, so look at the path too.
+        names = [tell_vlc("get name of current item"), Path(tell_vlc("get path of current item")).name]
         position = tell_vlc("get current time")
-        if unicodedata.normalize("NFC", name) not in [unicodedata.normalize("NFC", n) for n in (video.name, video.stem)]:
+        if not {plain(n) for n in names} & {plain(video.name), plain(video.stem)}:
             return None
         return max(int(position), 0)
     except (subprocess.TimeoutExpired, ValueError):
@@ -517,13 +523,18 @@ def search_title(video):
     return short.strip(" -") or name
 
 
+def hidden(path):
+    """Whether a name starts with a dot, like the '._Film.mp4' that macOS leaves on other disks and in archives."""
+    return Path(path).name.startswith(".")
+
+
 def recent(folder, since):
     """Return what appeared in a folder after the given time, leaving out anything that can't be read."""
     found = []
     try:
         for entry in folder.iterdir():
             try:
-                if entry.stat().st_ctime > since:
+                if not hidden(entry) and entry.stat().st_ctime > since:
                     found.append(entry)
             except OSError:
                 pass  # a broken link, or gone again
@@ -546,7 +557,8 @@ def downloads(video, since):
                 elif e.suffix.lower() == ".zip":
                     with zipfile.ZipFile(e) as z:
                         found += [(e.stat().st_ctime, Path(i.filename).name, e, i.filename) for i in z.infolist()
-                                  if Path(i.filename).suffix.lower() in SIDE_FILES and i.file_size < 5_000_000]
+                                  if Path(i.filename).suffix.lower() in SIDE_FILES and not hidden(i.filename)
+                                  and i.file_size < 5_000_000]
             except (OSError, zipfile.BadZipFile):
                 pass  # still downloading, or not for us
     return [f[1:] for f in sorted(found, key=lambda f: f[0], reverse=True)]
@@ -568,12 +580,17 @@ def add_subtitle(video, path, inside):
             draft = Path(folder, name)
             draft.write_bytes(data)
             convert(draft, [([], Path(folder, "check"))])
-        suffix, number = draft.suffix.lower(), 1
-        target = video.with_name(video.stem + suffix)
-        while target.exists():
-            number += 1
-            target = video.with_name(f"{video.stem}.{number}{suffix}")
-        target.write_bytes(data)
+        videos = [f for f in video.parent.iterdir() if f.suffix.lower() in VIDEOS]
+        for number in itertools.count(1):
+            target = video.with_name(video.stem + (f".{number}" if number > 1 else "") + draft.suffix.lower())
+            if not belongs(target, video, videos):
+                continue  # 'Film.2.srt' is for 'Film.2.mp4', if there is one
+            try:
+                with target.open("xb") as f:  # fails if the file exists
+                    f.write(data)
+                return
+            except FileExistsError:
+                pass
     except (OSError, RuntimeError, zipfile.BadZipFile, zlib.error) as e:
         raise Problem(f"Couldn't use {name}: {e}")
 
@@ -644,7 +661,9 @@ def choose_start(app, video, given, source):
         return 0
     rows = [(f"Continue from {ui.clock(at)}", detail if len(places) > 1 else "") for at, detail in places]
     picked = app.menu("You've already started this video", rows + [("Start over", "")])
-    return None if picked is None else [at for at, _ in places][picked] if picked < len(places) else 0
+    if picked is None:
+        return None
+    return places[picked][0] if picked < len(places) else 0
 
 
 def repackage(app, video, tracks):
@@ -753,6 +772,8 @@ def leave(*_):
 
 
 def run(app, a):
+    if not (FFMPEG and FFPROBE):
+        raise Problem("ffmpeg is missing. Run install.sh in this folder to install it.")
     try:
         settings.load()
     except ValueError as e:
@@ -823,6 +844,9 @@ def watch(app, a, tv, state, vlc):
             if not picked:
                 return False
             video, how = picked
+            if not video.is_file():
+                app.notice(f"{video.name} is gone. Is the disk still connected?", ok=False)
+                continue
             from_vlc = how == FROM_VLC
             seen = history.get(video)
             # A position and subtitle from the command line belong to the video given there.
@@ -842,11 +866,15 @@ def watch(app, a, tv, state, vlc):
                     app.notice(e, ok=False)
                     continue
             broken = []
-            subs = app.wait("Preparing subtitles …", lambda: subtitles(video, broken))
+            try:
+                subs = app.wait("Preparing subtitles …", lambda: subtitles(video, broken))
+            except Problem as e:
+                app.notice(e, ok=False)
+                continue
             if broken:
                 app.notice(f"Left out {', '.join(broken)}: no subtitles could be read from it.", ok=False, then="continue")
             names = ["Off"] + [s[1] for s in subs]
-            if how == CONTINUE and last in names:
+            if how == CONTINUE and last in names and not a.sub:
                 active = names.index(last)
             else:
                 active = first_subtitle(app, video, subs, a.sub, number, language, last)
@@ -942,8 +970,6 @@ def main():
     failed = None
     on_stop(leave)
     try:
-        if not (FFMPEG and FFPROBE):
-            raise Problem("ffmpeg is missing. Run install.sh in this folder to install it.")
         if not sys.stdin.isatty():
             raise Problem("Run this in a terminal window.")
         with ui.App("Subtitles to Chromecast", update.VERSION, ["", update.REPO], update.offer) as app:

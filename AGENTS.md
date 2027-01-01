@@ -100,4 +100,4 @@ These look like they could be simplified, but each one is there for a reason:
 - macOS may ask whether Terminal can find devices on the local network. They need to allow that, or no TV is found. Don't
   answer that question for them. The others are listed under Permissions in `README.md`.
 - If VLC is installed, restart it, then use VLC > Extensions > Cast with subtitles.
-- To uninstall, see Install in `README.md`.
+- To uninstall, see Uninstalling in `README.md`. Videos kept in the folder have to be moved out first.

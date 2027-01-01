@@ -103,6 +103,32 @@ class Subtitles(Case):
         self.assertEqual(c.subtitles(video, broken), [])
         self.assertEqual(sorted(broken), ["F.gone.srt", "F.html.srt"])
 
+    def test_a_damaged_video_gives_a_message(self):
+        (self.folder / "bad.mp4").write_bytes(b"x" * 5000)
+        self.assertRaisesRegex(c.Problem, "can't be read", c.subtitles, self.folder / "bad.mp4")
+
+    def test_hidden_files_are_ignored(self):
+        video = self.files("F.mp4", "English.srt")
+        for name in ("._F.mp4", "._F.srt"):
+            (self.folder / name).write_bytes(b"\0\5\x16\7")
+        broken = []
+        self.assertEqual([(s[1], s[3]) for s in c.subtitles(video, broken)], [("English (.srt file)", 1)])
+        with zipfile.ZipFile(self.folder / "new.zip", "w") as z:
+            z.writestr("__MACOSX/._F.srt", "x")
+            z.writestr("F.srt", SRT)
+        settings.downloads = self.folder
+        self.assertEqual((broken, [d[2] for d in c.downloads(video, 0) if d[2]]), ([], ["F.srt"]))
+
+    def test_an_added_subtitle_stays_with_its_video(self):
+        video = self.files("F.mp4", "F.2.mp4", "F.srt", "new/x.srt")
+        c.add_subtitle(video, self.folder / "new/x.srt", None)
+        self.assertTrue((self.folder / "F.3.srt").exists())
+        self.assertEqual(len(c.subtitles(video)), 2)
+
+    def test_unknown_files_are_never_suggested(self):
+        subs = c.subtitles(self.files("A.mp4", "B.mp4", "misc.srt"))
+        self.assertIsNone(c.with_language(subs, "und"))
+
     def test_adding_never_replaces_a_file(self):
         video = self.files("F.mp4", "F.srt", text="mine")
         with zipfile.ZipFile(self.folder / "x.zip", "w") as z:
@@ -186,6 +212,15 @@ class WebServer(Case):
             self.assertEqual(self.get(path)[0], 404)
         self.file.unlink()
         self.assertEqual(self.get("/secret/v.mp4")[0], 404)
+
+
+class Vlc(Case):
+    def test_position_needs_the_same_video(self):
+        video = self.files("Åsa.mkv")
+        for name, path, expected in (("Åsa.mkv", "", 90), ("A title", str(video), 90), ("Other", "/x/Other.mkv", None)):
+            answers = {"get name of current item": name, "get path of current item": path, "get current time": "90"}
+            with self.subTest(name), unittest.mock.patch.object(c, "tell_vlc", answers.get):
+                self.assertEqual(c.position_in_vlc(video), expected)
 
 
 class Mkv(Case):
@@ -339,6 +374,19 @@ class Launcher(Case):
         self.press("\x03")
         self.ended()
         self.assert_tv_stopped()
+
+    def test_a_damaged_or_missing_video_leads_back_to_the_list(self):
+        self.start()
+        self.see("What do you want to watch?")
+        (self.work / "videos/A.mp4").write_bytes(b"x" * 5000)
+        (self.work / "videos/B.mp4").unlink()
+        self.press("2", "B.mp4 is gone")
+        self.press("x", "What do you want to watch?")
+        self.press("1", "can't be read as a video")
+        self.press("x", "What do you want to watch?")
+        self.press("\033", "Where do you want to watch?")
+        self.press("q")
+        self.ended()
 
     def test_losing_contact_does_not_get_in_the_way(self):
         self.start("lost")
