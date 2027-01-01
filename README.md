@@ -45,6 +45,15 @@ It also works from a terminal, with part of a video's name or the full path of a
 
 `--tv` takes part of the TV's name or its IP address. `--sub` takes a language code such as `eng`, or `none`. `--start` is in seconds.
 
+Subfolders, such as one per series, show up as rows too. Enter, → or the row's number unfolds a folder, and the same
+again folds it. ← folds the folder you are in.
+
+### Continue where you stopped
+
+The launcher remembers how far you've come in each video, even if the Mac or TV is switched off, and asks next time
+whether to continue or start over. The list is kept only on your Mac, in
+`~/Library/Application Support/subtitles-to-chromecast/positions.json`. Delete the file to forget everything.
+
 ### No subtitle?
 
 The subtitle menu always has **Search online**. It opens a web search for the video in your browser. Download an

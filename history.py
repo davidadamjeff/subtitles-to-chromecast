@@ -1,0 +1,51 @@
+"""Remembers how far each video was watched, in a small file on this Mac."""
+import json, time
+from pathlib import Path
+
+FILE = Path.home() / "Library/Application Support/subtitles-to-chromecast/positions.json"
+KEEP = 500  # videos
+
+
+def key(video):
+    """Identify a video by name and size, so it is still recognised after being moved to another folder."""
+    return f"{video.name}|{video.stat().st_size}"
+
+
+def read():
+    try:
+        entries = json.loads(FILE.read_text())
+        return entries if isinstance(entries, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write(entries):
+    latest = sorted(entries.items(), key=lambda e: e[1].get("when", 0))[-KEEP:]
+    FILE.parent.mkdir(parents=True, exist_ok=True)
+    part = FILE.with_suffix(".part")
+    part.write_text(json.dumps(dict(latest), indent=1, ensure_ascii=False))
+    part.replace(FILE)
+
+
+def get(video):
+    """Return {"position": seconds, "subtitle": name} for a video that was started but not finished, or None."""
+    entry = read().get(key(video))
+    return entry if isinstance(entry, dict) and entry.get("position") else None
+
+
+def save(video, position, duration, subtitle):
+    """Remember the position. The first minute and the end credits don't count as being in the middle."""
+    if position < 60:
+        return
+    if duration and position > duration - max(60, duration * 0.04):
+        forget(video)
+        return
+    entries = read()
+    entries[key(video)] = {"position": round(position), "subtitle": subtitle, "when": round(time.time())}
+    write(entries)
+
+
+def forget(video):
+    entries = read()
+    if entries.pop(key(video), None):
+        write(entries)

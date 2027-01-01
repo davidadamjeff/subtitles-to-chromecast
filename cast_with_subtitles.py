@@ -14,6 +14,7 @@ import zeroconf
 from pychromecast.discovery import CastBrowser, SimpleCastListener
 
 sys.dont_write_bytecode = True
+import history
 import ui
 import update
 
@@ -234,17 +235,105 @@ def length(video):
     return f"{minutes // 60} h {minutes % 60:02} min" if minutes >= 60 else f"{minutes} min"
 
 
+def by_name(name):
+    """Sort key that ignores case and puts 'Part 2' before 'Part 10'."""
+    return [(0, int(part), "") if part.isdigit() else (1, 0, part.casefold()) for part in re.split(r"([0-9]+)", name) if part]
+
+
 def find_videos(text):
-    """Return the videos to choose from: one file, or those in this folder whose names contain text, if any."""
-    if text and Path(text).is_file():
-        video = Path(text).resolve()
-        if video.suffix.lower() not in VIDEOS:
-            raise Problem(f"Only .mp4 and .m4v videos can be cast, not {video.name}.")
-        return [video]
-    videos = sorted(f for f in FOLDER.iterdir() if f.suffix.lower() in VIDEOS and (text or "").lower() in f.name.lower())
+    """Return the videos in this folder and its subfolders whose path contains text, if any, in order."""
+    videos = []
+    for folder, subfolders, names in os.walk(FOLDER):
+        subfolders[:] = [f for f in subfolders if not f.startswith(".")]
+        videos += [Path(folder, n) for n in names if n.lower().endswith(VIDEOS) and not n.startswith(".")]
+    videos = [v for v in videos if (text or "").lower() in str(v.relative_to(FOLDER)).lower()]
     if text and not videos:
         raise Problem(f"No video matching '{text}' in {FOLDER}.")
-    return videos
+    return sorted(videos, key=lambda v: [by_name(part) for part in v.relative_to(FOLDER).parts])
+
+
+def one_video(text):
+    """Return the video if text is the path of one, or None if it is something to search for."""
+    if not text or not Path(text).is_file():
+        return None
+    video = Path(text).resolve()
+    if video.suffix.lower() not in VIDEOS:
+        raise Problem(f"Only .mp4 and .m4v videos can be cast, not {video.name}.")
+    return video
+
+
+def unfold(videos, unfolded):
+    """Return the visible rows as [(depth, path, number of videos in it or None)], given the unfolded folders."""
+    rows, seen = [], set()
+    for video in videos:
+        parents = [p for p in reversed(video.parents) if FOLDER in p.parents]
+        for depth, folder in enumerate(parents):
+            if folder not in seen:
+                seen.add(folder)
+                rows.append((depth, folder, sum(folder in v.parents for v in videos)))
+            if folder not in unfolded:
+                break
+        else:
+            rows.append((len(parents), video, None))
+    return rows
+
+
+def choose_video(app, a, state, vlc):
+    """Let the user pick a video, unfolding folders on the way. Returns (video, True if it is VLC's), or None."""
+    while True:
+        videos = find_videos(a.video)
+        if not videos and not vlc:
+            raise Problem(f"Put .mp4 or .m4v videos in {FOLDER} first.")
+        if a.video and not state.unfolded:
+            state.unfolded = {p for v in videos for p in v.parents}
+        rows = unfold(videos, state.unfolded)
+        new = [path for _, path, count in rows if count is None and path not in state.lengths]
+        if new:
+            with ThreadPoolExecutor(8) as pool:
+                state.lengths.update(zip(new, app.wait("Reading videos …", lambda: list(pool.map(length, new)))))
+        folders = any(count is not None for _, _, count in rows)
+        options = []
+        for depth, path, count in rows:
+            if count is None:
+                mark, name, detail = "  " if folders else "", path.stem, state.lengths[path]
+                seen = history.get(path)
+                if seen:
+                    detail += f" · stopped at {ui.clock(seen['position'])}"
+            else:
+                mark, name = "▾ " if path in state.unfolded else "▸ ", path.name
+                detail = f"{count} video{'s' * (count != 1)}"
+            options.append(("  " * depth + mark + name, detail))
+        paths = [path for _, path, _ in rows]
+        selected = paths.index(state.at) if state.at in paths else 0
+        if vlc:
+            opened = video_in_vlc()
+            options.insert(0, ("Fetch from VLC" + (f": {opened.stem}" if opened else ""),
+                               "continue from there" if opened else "no video open right now"))
+            paths.insert(0, None)
+            selected = 0 if len(paths) == 1 or (opened and not state.at) else selected + 1
+        picked = app.menu("What do you want to watch?", options, selected, "back to TVs", zero=vlc, tree=True)
+        if picked is None:
+            return None
+        folding = picked < 0
+        path = paths[-1 - picked if folding else picked]
+        if folding:
+            # Left folds the folder you are on or in.
+            inside = next((p for p in [path, *path.parents] if p in state.unfolded and FOLDER in p.parents), None) \
+                if path else None
+            if inside:
+                state.unfolded.discard(inside)
+                state.at = inside
+        elif path is None:
+            video = video_in_vlc()
+            if video:
+                return video, True
+            app.notice("VLC has no .mp4 or .m4v video open. Open one and try again.", ok=False)
+        elif path.suffix.lower() in VIDEOS and not path.is_dir():
+            state.at = path
+            return path, False
+        else:
+            state.at = path
+            state.unfolded ^= {path}
 
 
 def video_in_vlc():
@@ -343,7 +432,7 @@ def search_online(app, video):
             return False
 
 
-def first_subtitle(app, video, subs, a, language):
+def first_subtitle(app, video, subs, a, language, last):
     """Return the subtitle to start with, from the command line if given there, otherwise ask.
 
     Returns None if the user backed out and SEARCH for an online search.
@@ -358,12 +447,16 @@ def first_subtitle(app, video, subs, a, language):
         return number
     options = [("Off", "")] + [(s[1], "") for s in subs] + [(f"Search online for {search_title(video)}", "opens your browser")]
     default = next((i for i, s in enumerate(subs, 1) if s[0] == language), 1 if subs else 0)
+    default = next((i for i, o in enumerate(options[:-1]) if o[0] == last), default)
     picked = app.menu("Which subtitle?" if subs else "This video has no subtitles", options, default)
     return SEARCH if picked == len(options) - 1 else picked
 
 
 def play(app, cast, base, video, subs, active, start, seconds, back):
-    """Play one video until it ends or the user goes back. Returns None if it ended, otherwise the position."""
+    """Play one video until it ends or the user goes back. Returns None if it ended, otherwise the position.
+
+    The position is saved whenever the TV reports it, so it survives the Mac or the TV being switched off.
+    """
     mc = cast.media_controller
     tracks = [{"trackId": i, "type": "TEXT", "subtype": "SUBTITLES", "name": s[1], "language": s[0],
                "trackContentId": f"{base}/{i}.vtt", "trackContentType": "text/vtt"}
@@ -387,14 +480,27 @@ def play(app, cast, base, video, subs, active, start, seconds, back):
     app.wait(f"Starting {video.stem} …", begin)
     if active:
         show(active)
-    began = time.time()
+    began = asked = time.time()
+    position, reported, ours = start, None, cast.app_id
     while seconds is None or time.time() - began < seconds:
         st = mc.status
+        if cast.app_id != ours or (st.content_id and st.content_id != f"{base}/video.mp4"):
+            return position  # the TV was switched off, or someone started something else on it
         if st.player_state == "IDLE" and st.idle_reason:
-            return None if st.idle_reason == "FINISHED" else 0
+            if st.idle_reason != "FINISHED":
+                return position
+            history.forget(video)
+            return None
         on = [t for t in st.current_subtitle_tracks or [] if 1 <= t <= len(subs)]
+        name = subs[on[0] - 1][1] if on else "Off"
+        if st.last_updated != reported and st.player_state in ("PLAYING", "PAUSED", "BUFFERING") and st.current_time:
+            reported, position = st.last_updated, st.current_time
+            history.save(video, position, st.duration, name)
+        if time.time() - asked > 10:
+            asked = time.time()
+            mc.update_status()
         app.player(video.stem, st.player_state.lower(), st.adjusted_current_time or 0, st.duration or 0,
-                   subs[on[0] - 1][1] if on else "Off", back)
+                   name, back)
         key = app.key(0.5)
         if key == "space":
             mc.play() if st.player_state == "PAUSED" else mc.pause()
@@ -406,7 +512,6 @@ def play(app, cast, base, video, subs, active, start, seconds, back):
             if picked is not None:
                 show(picked)
         elif key == "esc":
-            position = st.adjusted_current_time or 0
             mc.stop()
             return position
         elif key == "q":
@@ -415,20 +520,22 @@ def play(app, cast, base, video, subs, active, start, seconds, back):
 
 
 def run(app, a):
-    videos = find_videos(a.video)
-    with ThreadPoolExecutor(8) as pool:
-        lengths = app.wait("Reading videos …", lambda: list(pool.map(length, videos)))
-    has_vlc = any((folder / "VLC.app").exists() for folder in (Path("/Applications"), Path.home() / "Applications"))
-    if not videos and not has_vlc:
-        raise Problem(f"Put .mp4 or .m4v videos in {FOLDER} first.")
+    only = one_video(a.video)
+    if not only:
+        find_videos(a.video)  # complains right away if nothing matches
+    vlc = not a.video and any((f / "VLC.app").exists() for f in (Path("/Applications"), Path.home() / "Applications"))
+    state = argparse.Namespace(unfolded=set(), lengths={}, at=None)
     tv = choose_tv(app, a.tv, False)
-    while not watch(app, a, tv, videos, lengths, has_vlc and not a.video):
+    while not watch(app, a, tv, only, state, vlc):
         app.info[0] = ""
         tv = choose_tv(app, None, True)
 
 
-def watch(app, a, tv, videos, lengths, vlc):
-    """Choose and play videos on one TV. Returns True when done, or False to go back to choosing the TV."""
+def watch(app, a, tv, only, state, vlc):
+    """Choose and play videos on one TV. Returns True when done, or False to go back to choosing the TV.
+
+    With one video given on the command line there is no list to choose from.
+    """
     tv_name, model, ip, port, _ = tv
     app.info[0] = f"{tv_name} · {model}"
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -437,46 +544,36 @@ def watch(app, a, tv, videos, lengths, vlc):
     cast, files, server = None, {}, serve_on(my_ip)
     server.files = files
     base = f"http://{my_ip}:{server.server_address[1]}"
-    # With one video given on the command line, there is no list to choose from.
-    listed = not a.video or len(videos) > 1
-    current, language, rounds = 0, None, 0
+    language, rounds = None, 0
     try:
         while True:
-            from_vlc = False
-            if listed:
-                rows = list(zip([f.stem for f in videos], lengths))
-                if vlc:
-                    opened = video_in_vlc()
-                    rows.insert(0, ("Fetch from VLC" + (f": {opened.stem}" if opened else ""),
-                                    "continue from there" if opened else "no video open right now"))
-                    picked = app.menu("What do you want to watch?", rows, 0 if opened or not videos else current + 1,
-                                      "back to TVs", zero=True)
-                    picked = None if picked is None else picked - 1
-                else:
-                    picked = app.menu("What do you want to watch?", rows, current, "back to TVs")
-                if picked is None:
-                    return False
-                from_vlc = picked < 0
-                current = current if from_vlc else picked
-            if from_vlc:
-                video = video_in_vlc()
-                if not video:
-                    app.notice("VLC has no .mp4 or .m4v video open. Open one and try again.", ok=False)
+            picked = (only, False) if only else choose_video(app, a, state, vlc)
+            if not picked:
+                return False
+            video, from_vlc = picked
+            seen = history.get(video)
+            if seen and a.start is None and not from_vlc:
+                at = ui.clock(seen["position"])
+                again = app.menu(f"You stopped at {at}", [(f"Continue from {at}", ""), ("Start over", "")])
+                if again is None:
+                    if only:
+                        return False
                     continue
-            else:
-                video = videos[current]
+                a.start = 0 if again else seen["position"]
+            last = seen["subtitle"] if seen else None
             subs = app.wait("Preparing subtitles …", lambda: subtitles(video))
-            active = first_subtitle(app, video, subs, a, language)
+            active = first_subtitle(app, video, subs, a, language, last)
             while active == SEARCH:
                 known = {s[2] for s in subs}
                 if search_online(app, video):
                     subs = app.wait("Preparing subtitles …", lambda: subtitles(video))
                 added = next((i for i, s in enumerate(subs, 1) if s[2] not in known), 0)
-                active = added or first_subtitle(app, video, subs, a, language)
+                active = added or first_subtitle(app, video, subs, a, language, last)
             if active is None:
-                if listed:
-                    continue
-                return False
+                a.start = None
+                if only:
+                    return False
+                continue
             language = subs[active - 1][0] if active else language
             if from_vlc:
                 a.start = app.wait("Asking VLC where you are …", lambda: take_over_from_vlc(video))
@@ -492,18 +589,23 @@ def watch(app, a, tv, videos, lengths, vlc):
             if not cast:
                 cast = pychromecast.get_chromecast_from_host((ip, port, None, None, tv_name))
                 app.wait(f"Connecting to {tv_name} …", lambda: cast.wait(timeout=15))
-            position = play(app, cast, f"{base}/{rounds}", video, subs, active, a.start, a.seconds,
-                            "stop, back to videos" if listed else "stop, back to subtitles")
-            if a.seconds or (position is None and not listed):
+            position = play(app, cast, f"{base}/{rounds}", video, subs, active, a.start or 0, a.seconds,
+                            "stop, back to subtitles" if only else "stop, back to videos")
+            if a.seconds or (position is None and only):
                 return True
-            a.start = 0 if listed else position
+            a.start = position if only else None
             a.sub = a.sub_number = None
-            if position is None and not from_vlc and current < len(videos) - 1:
-                current += 1
+            if position is None and not from_vlc:
+                # Ended by itself: move on to the next one in the same folder.
+                rest = [v for v in find_videos(a.video) if v.parent == video.parent]
+                state.at = next(iter(rest[rest.index(video) + 1:] if video in rest else []), video)
     finally:
         if cast:
-            cast.quit_app()
-            time.sleep(1)
+            # Leave the TV alone if something else has been started on it since.
+            playing = cast.media_controller.status.content_id
+            if cast.app_id == pychromecast.APP_MEDIA_RECEIVER and (not playing or playing.startswith(base)):
+                cast.quit_app()
+                time.sleep(1)
             cast.disconnect()
         server.shutdown()
 
@@ -515,7 +617,7 @@ def main():
     p.add_argument("--tv", help="part of the TV's name, or its IP address")
     p.add_argument("--sub", help="language code such as eng or swe, or none")
     p.add_argument("--sub-number", type=int, help="subtitle by position, 1 = first (used by the VLC extension)")
-    p.add_argument("--start", type=float, default=0, help="start position in seconds")
+    p.add_argument("--start", type=float, help="start position in seconds")
     p.add_argument("--seconds", type=float, help="stop after this many seconds (for testing)")
     a = p.parse_args()
 

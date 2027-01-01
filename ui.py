@@ -105,13 +105,15 @@ class App:
         k = self.keys.pop(0) if self.keys else ""
         return KEYS.get(k, k.lower())
 
-    def menu(self, question, options, selected=0, back="back", zero=False, update=True):
+    def menu(self, question, options, selected=0, back="back", zero=False, update=True, tree=False):
         """Let the user pick one of [(label, detail)]. Returns its index, or None for Esc.
 
         Esc goes back one step; on the first screen, where back is None, it does nothing. Q raises Quit.
 
         Rows are numbered from 1, or from 0 with zero, which sets the first row apart. Typing a number picks that
         row: at once if no longer number could be meant, otherwise after a short pause.
+
+        In a tree, Left returns -1 - index, to fold the folder there, instead of going back.
         """
         first = 0 if zero else 1
         last, typed = len(options) - 1 + first, ""
@@ -152,6 +154,8 @@ class App:
                 selected = (selected + 1) % len(options)
             elif k in ("enter", "right"):
                 return selected
+            elif k == "left" and tree:
+                return -1 - selected
             elif k in ("esc", "left") and back:
                 return None
             elif k == "q":
