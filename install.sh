@@ -46,6 +46,6 @@ if (( $#missing )); then
   exit 1
 fi
 print -r -- "  ${bold}Ready${off}"
-print -r -- "  ${blue}❯${off} Double-click ${bold}Cast with subtitles.command${off}"
+print -r -- "  ${blue}❯${off} Double-click ${bold}Cast with subtitles.command${off} ${dim}in ${here/#$HOME/~}${off}"
 [[ -n "$vlc" ]] && print -r -- "  ${blue}❯${off} Or restart VLC, open a film, then ${bold}VLC > Extensions > Cast with subtitles${off}"
 print -r -- ""

@@ -1,0 +1,68 @@
+"""Version number, and updating from the GitHub repository when the user asks for it."""
+import os, re, shutil, subprocess
+from pathlib import Path
+
+VERSION = "1.0.0"
+REPO = "github.com/davidadamjeff/subtitles-to-chromecast"
+FOLDER = Path(__file__).resolve().parent
+LAUNCHER = FOLDER / "Cast with subtitles.command"
+EXTENSION = Path.home() / "Library/Application Support/org.videolan.vlc/lua/extensions/cast_with_subtitles.lua"
+
+
+class Restart(Exception):
+    """An update was installed and the program should start again."""
+
+
+class Failed(Exception):
+    """The update couldn't be checked or installed; the message says why."""
+
+
+def git(*args, error):
+    try:
+        done = subprocess.run(["git", "-C", str(FOLDER), *args], capture_output=True, text=True, timeout=60,
+                              stdin=subprocess.DEVNULL, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except subprocess.TimeoutExpired:
+        raise Failed(error)
+    if done.returncode:
+        raise Failed(error)
+    return done.stdout.strip()
+
+
+def check():
+    """Return the version on GitHub if it is newer than this copy, otherwise None."""
+    if not (FOLDER / ".git").exists() or not shutil.which("git"):
+        raise Failed(f"This copy can't update itself. Get the latest version from {REPO}.")
+    if git("branch", "--show-current", error="Couldn't read this folder's git branch.") != "main":
+        raise Failed("This copy isn't on the main branch, so it was left alone.")
+    git("fetch", "--quiet", "origin", "main", error=f"Couldn't reach {REPO}. Check the network and your access to it.")
+    if git("rev-list", "--count", "HEAD..FETCH_HEAD", error="Couldn't compare the versions.") == "0":
+        return None
+    remote = git("show", "FETCH_HEAD:update.py", error="Couldn't read the new version.")
+    found = re.search(r'^VERSION = "([^"]+)"', remote, re.M)
+    return found[1] if found else "unknown"
+
+
+def install():
+    """Move this copy to what check() fetched, without ever overwriting local changes."""
+    git("merge", "--ff-only", "--quiet", "FETCH_HEAD",
+        error="Couldn't update, because files in this folder have been changed. Nothing was touched.")
+    # Refresh the VLC extension too, but only if the installed one belongs to this folder.
+    if EXTENSION.exists() and str(LAUNCHER) in EXTENSION.read_text(errors="replace"):
+        subprocess.run([str(FOLDER / "install.sh")], capture_output=True, stdin=subprocess.DEVNULL)
+
+
+def offer(app):
+    """Check for a new version and let the user install it."""
+    try:
+        new = app.wait("Checking for updates …", check)
+        if not new:
+            app.notice(f"You have the latest version, {VERSION}.")
+            return
+        title = f"Version {new} is available" if new != VERSION else "There are new changes"
+        if app.menu(title, [("Update and restart", f"you have {VERSION}"), ("Not now", "")], 0, "back", False) != 0:
+            return
+        app.wait("Updating …", install)
+    except Failed as e:
+        app.notice(e, ok=False)
+        return
+    raise Restart

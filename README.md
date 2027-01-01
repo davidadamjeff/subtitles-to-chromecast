@@ -5,20 +5,25 @@ Play local films on a Chromecast **with their subtitles**, from a Mac.
 VLC 3 drops subtitles when casting. This sends the original file plus the subtitles as WebVTT instead, so
 nothing is re-encoded and the picture quality stays the same.
 
-It works in two ways:
+It works in two ways, and one install covers both:
 
-| | What you need |
-|---|---|
-| **On its own** | Just the launcher. VLC does not have to be installed. |
-| **From VLC** | The launcher plus a small VLC extension that hands over the open film. |
+- **On its own:** double-click the launcher and pick a film. VLC isn't needed.
+- **From VLC:** open a film in VLC and choose Extensions > Cast with subtitles.
 
-## Requirements
+## Install
 
-- macOS, on Apple Silicon or Intel
-- `brew install uv ffmpeg` (uv downloads the Python parts on first run)
-- A Chromecast on the same network
+You need a Mac (Apple Silicon or Intel), [Homebrew](https://brew.sh) and a Chromecast on the same network. Paste this
+into Terminal:
 
-Run `./install.sh` to check that everything is there. It also adds the VLC extension if VLC is installed.
+```bash
+brew install uv ffmpeg && git clone https://github.com/davidadamjeff/subtitles-to-chromecast.git ~/Movies/Chromecast && ~/Movies/Chromecast/install.sh
+```
+
+The launcher and your films then live in `Movies/Chromecast`. If VLC is installed, its extension is added too; restart
+VLC to see it. If you install VLC later, or move the folder, run `install.sh` in the folder again.
+
+To uninstall, delete the folder and
+`~/Library/Application Support/org.videolan.vlc/lua/extensions/cast_with_subtitles.lua`.
 
 ## Choosing the TV
 
@@ -29,7 +34,7 @@ If yours isn't found, give its IP address: `--tv 192.168.1.50`.
 
 ## Use on its own
 
-Put films in this folder and double-click `Cast with subtitles.command`. Pick a TV, a film and a subtitle.
+Put films in the `Chromecast` folder and double-click `Cast with subtitles.command`. Pick a TV, a film and a subtitle.
 
 It also works from a terminal, with part of a film's name or the full path of a film anywhere on the Mac:
 
@@ -48,31 +53,34 @@ film's name, so it's there next time too. Nothing is downloaded automatically.
 
 ## Use from VLC
 
-Install the extension once with the command below, then restart VLC:
-
-```bash
-./install.sh
-```
-
 Open a film and choose VLC > Extensions > Cast with subtitles. It continues from the same position
-with the same subtitle, or asks for one if subtitles are off in VLC. Playback in VLC stops, and a Terminal window takes over, where you pick the TV if there are several. Run `./install.sh` again if you
-move this folder.
+with the same subtitle, or asks for one if subtitles are off in VLC. Playback in VLC stops, and a Terminal window takes over, where you pick the TV if there are several.
+
+You can also start from the other end: **Open in VLC** in the launcher's film list fetches the film VLC has open and
+continues from the same position. That works without the extension.
 
 ## Keys
 
 | Key | In menus | While watching |
 |---|---|---|
 | ↑ / ↓ | Choose | |
-| Enter | Confirm | |
 | Number | Pick that row (0 is Exit) | |
-| Esc | Back or exit | |
+| Enter | Confirm | |
 | Space | | Pause / play |
 | ← / → | | Back / forward 30 s |
 | S | | Choose subtitle |
-| Q | Back or exit | Stop |
+| Esc | Back one step | Stop, back to the films |
+| U | Check for an update | |
+| Q | Exit | Stop and exit |
 
 Exit also closes the Terminal window if you started by double-clicking. Keep the window open and the Mac awake
 while watching.
+
+## Updating
+
+Press U (or Ctrl+U) in a menu. If GitHub has a newer version, the launcher offers to install it and restart. It never
+checks by itself, and never overwrites files you have changed. This needs a copy made with `git clone`; with a ZIP,
+download the new one instead.
 
 ## Permissions
 
@@ -80,6 +88,7 @@ No administrator rights, Accessibility or Screen Recording access are needed. De
 
 - **Terminal wants to find devices on your local network:** needed to find the Chromecast and send it the film.
 - **Terminal wants to access your Downloads, Desktop or Documents folder:** only if the films or this folder are there.
+- **Terminal wants to control VLC:** only if you pick Open in VLC, to read the position and stop VLC.
 - **Accept incoming network connections:** only if the macOS firewall is on. The Chromecast fetches the film from the Mac.
 
 If you downloaded this as a ZIP, macOS may block the first double-click. Allow it in System Settings > Privacy & Security.

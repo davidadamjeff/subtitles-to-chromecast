@@ -9,7 +9,7 @@ LOGO = ["▄▄▄▄▄▄▄▄▄▄▄▄▄▄",
         "█  ▄▄  ▄▄▄▄  █",
         "▀▀▀▀▀▀██▀▀▀▀▀▀"]
 KEYS = {"\033[A": "up", "\033[B": "down", "\033[C": "right", "\033[D": "left", "\033OA": "up", "\033OB": "down",
-        "\033OC": "right", "\033OD": "left", "\r": "enter", "\n": "enter", "\033": "esc", " ": "space"}
+        "\033OC": "right", "\033OD": "left", "\r": "enter", "\n": "enter", "\033": "esc", " ": "space", "\x15": "u"}
 
 
 def paint(text, code):
@@ -56,9 +56,13 @@ def fit(text, limit):
     return out + "…"
 
 
+class Quit(Exception):
+    """The user chose to leave the program."""
+
+
 class App:
-    def __init__(self, title):
-        self.title, self.info, self.keys = title, [], []
+    def __init__(self, title, version="", info=(), update=None):
+        self.title, self.version, self.info, self.update, self.keys = title, version, list(info), update, []
         self.fd, self.old = sys.stdin.fileno(), None
 
     def __enter__(self):
@@ -75,7 +79,7 @@ class App:
     def draw(self, body, hints, status=""):
         cols, rows = shutil.get_terminal_size()
         cols = min(cols, 100)
-        side = [bold(fit(self.title, cols - 20))] + [dim(fit(line, cols - 20)) for line in self.info]
+        side = [f"{bold(fit(self.title, cols - 20))} {dim(self.version)}"] + [dim(fit(line, cols - 20)) for line in self.info]
         lines = [""]
         for i, row in enumerate(LOGO):
             lines.append(f"  {gradient(row)}   {side[i] if i < len(side) else ''}" if cols >= 50
@@ -101,14 +105,16 @@ class App:
         k = self.keys.pop(0) if self.keys else ""
         return KEYS.get(k, k.lower())
 
-    def menu(self, question, options, selected=0, back="exit"):
-        """Let the user pick one of [(label, detail)]. Returns its index, or None for Esc, Q or Exit.
+    def menu(self, question, options, selected=0, back=None, exit_row=True):
+        """Let the user pick one of [(label, detail)]. Returns its index, or None for Esc.
+
+        Esc goes back one step, and does nothing unless back says where to. Q and the Exit row raise Quit.
 
         Rows are numbered from 1, and Exit is 0. Typing a number picks that row: at once if no longer number
         could be meant, otherwise after a short pause.
         """
-        leave = len(options) if back == "exit" else None
-        options = options + [("Exit", "")] if back == "exit" else options
+        leave = len(options) if exit_row else None
+        options = options + [("Exit", "")] if exit_row else options
         last, typed = len(options) - (leave is not None), ""
         digits = len(str(last))
         while True:
@@ -127,14 +133,15 @@ class App:
                 body.append(f"  {accent(f'❯ {number} {text}') if i == selected else f'  {dim(number)} {text}'}"
                             f"{dim(fit(detail, max(room - labels - 3, 1)))}")
             more = f"{selected + 1}/{len(options)}" if len(options) > show else ""
-            self.draw(body, [("↑/↓", "choose"), ("0-9" if leave else "1-9", "pick"), ("enter", "confirm"),
-                             ("esc", back)], more)
+            self.draw(body, [("↑/↓", "choose"), ("0-9" if exit_row else "1-9", "pick"), ("enter", "confirm"),
+                             *([("esc", back)] if back else []),
+                             *([("u", "update")] if self.update and exit_row else []), ("q", "exit")], more)
             k = self.key(0.8 if typed else 1)
             if k is None and typed:
                 return selected
             if k and k in "0123456789":
-                if k == "0" and not typed and leave is not None:
-                    return None
+                if k == "0" and not typed and exit_row:
+                    raise Quit
                 number = int(typed + k)
                 if 1 <= number <= last:
                     typed, selected = typed + k, number - 1
@@ -147,15 +154,21 @@ class App:
             elif k in ("down", "j"):
                 selected = (selected + 1) % len(options)
             elif k in ("enter", "right"):
-                return None if selected == leave else selected
-            elif k in ("esc", "q", "left"):
+                if selected == leave:
+                    raise Quit
+                return selected
+            elif k in ("esc", "left") and back:
                 return None
+            elif k == "q":
+                raise Quit
+            elif k == "u" and self.update and exit_row:
+                self.update(self)
 
     def waiting(self, frame, message, details=(), back=None):
         """Draw one frame of a spinner with a message."""
         room = min(shutil.get_terminal_size().columns, 100) - 6
         self.draw([f"  {accent('⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[frame % 10])} {fit(message, room)}"] +
-                  [f"    {dim(fit(d, room))}" for d in details], [("esc", back)] if back else [("ctrl+c", "quit")])
+                  [f"    {dim(fit(d, room))}" for d in details], [("esc", back), ("q", "exit")] if back else [("ctrl+c", "exit")])
 
     def wait(self, message, work):
         """Show a spinner while work() runs in the background, then return its result."""
@@ -178,17 +191,17 @@ class App:
             raise box["error"]
         return box["result"]
 
-    def problem(self, message):
-        """Show an error until the user presses a key."""
+    def notice(self, message, ok=True, then="back"):
+        """Show a message until the user presses a key."""
         room = min(shutil.get_terminal_size().columns, 100) - 6
         self.keys = []
         while True:
-            self.draw([f"  {bad('✗')} {line}" if i == 0 else f"    {line}"
-                       for i, line in enumerate(textwrap.wrap(str(message), room))], [("any key", "close")])
+            self.draw([f"  {good('✓') if ok else bad('✗')} {line}" if i == 0 else f"    {line}"
+                       for i, line in enumerate(textwrap.wrap(str(message), room))], [("any key", then)])
             if self.key(1):
                 return
 
-    def player(self, film, state, position, duration, subtitle):
+    def player(self, film, state, position, duration, subtitle, back):
         cols = min(shutil.get_terminal_size().columns, 100)
         times = f"{clock(position)} / {clock(duration)}"
         bar = max(cols - 4, 10)
@@ -201,7 +214,7 @@ class App:
         self.draw([f"  {bold(fit(film, cols - 4))}", "", f"  {line}",
                    f"  {times}{dim(ends.rjust(max(bar - len(times), 0)))}", "", left],
                   [("space", "pause" if state != "paused" else "play"), ("←/→", "30 s"), ("s", "subtitle"),
-                   ("q", "stop")])
+                   *([("esc", back)] if back else []), ("q", "exit")])
 
 
 def close_window():
