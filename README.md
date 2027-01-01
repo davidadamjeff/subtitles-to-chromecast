@@ -1,5 +1,7 @@
 # Subtitles to Chromecast
 
+[![Tests](https://github.com/davidadamjeff/subtitles-to-chromecast/actions/workflows/tests.yml/badge.svg)](https://github.com/davidadamjeff/subtitles-to-chromecast/actions/workflows/tests.yml)
+
 Play local videos on a Chromecast **with their subtitles**, from a Mac. [Linux](#linux-experimental) is experimental.
 
 VLC 3 currently drops subtitles when casting to a Chromecast

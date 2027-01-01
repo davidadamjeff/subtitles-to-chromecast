@@ -73,7 +73,7 @@ uv run tests/test_launcher.py
 ```
 
 GitHub runs them on macOS and Ubuntu at every push. Raise `VERSION` in `update.py` and add the version to
-`CHANGELOG.md`. New files have to be added to `.gitignore`, which leaves out everything it doesn't name, so that videos
+`CHANGELOG.md`. Once the tests pass on GitHub, tag it and make a release with the same text. New files have to be added to `.gitignore`, which leaves out everything it doesn't name, so that videos
 never end up in the repository.
 
 These look like they could be simplified, but each one is there for a reason:
