@@ -1,0 +1,86 @@
+-- Installed by install.sh, which fills in the launcher path below.
+-- Hands the film open in VLC to "Cast Fernseher.command", which plays it on the TV with subtitles.
+local LAUNCHER = "@LAUNCHER@"
+local dialog = nil
+
+function descriptor()
+  return {
+    title = "Cast with subtitles (Fernseher)",
+    version = "1.0",
+    shortdesc = "Cast with subtitles (Fernseher)",
+    description = "Play the open film on the TV, with its subtitles, from the current position.",
+    capabilities = {}
+  }
+end
+
+local function quote(s)
+  return "'" .. s:gsub("'", "'\\''") .. "'"
+end
+
+local function fail(message)
+  vlc.msg.err("[cast_fernseher] " .. message)
+  dialog = vlc.dialog("Cast with subtitles")
+  dialog:add_label(message, 1, 1, 1, 1)
+  dialog:add_button("OK", close, 1, 2, 1, 1)
+  dialog:show()
+end
+
+local function exists(path)
+  local f = io.open(path, "r")
+  if f then f:close() end
+  return f ~= nil
+end
+
+local function cast()
+  local item, input = vlc.input.item(), vlc.object.input()
+  if not item or not input then return "Open a film in VLC first." end
+  local path = vlc.strings.make_path(item:uri())
+  if not path or not exists(path) then return "Only films stored on this Mac can be cast." end
+  local ext = (path:match("%.([^./]+)$") or ""):lower()
+  if ext ~= "mp4" and ext ~= "m4v" then return "Only .mp4 and .m4v films can be cast." end
+  if not exists(LAUNCHER) then return "The launcher is missing: " .. LAUNCHER end
+
+  local args = { quote(LAUNCHER), quote(path) }
+  local seconds = math.floor((vlc.var.get(input, "time") or 0) / 1000000)
+  if seconds > 10 then
+    args[#args + 1] = "--start"
+    args[#args + 1] = string.format("%d", seconds)
+  end
+  -- The list starts with "Disable" (-1); the rest follows the film's own track order.
+  local current, number = vlc.var.get(input, "spu-es"), 0
+  for _, id in ipairs((vlc.var.get_list(input, "spu-es")) or {}) do
+    if id ~= -1 then
+      number = number + 1
+      if id == current then
+        args[#args + 1] = "--sub-number"
+        args[#args + 1] = string.format("%d", number)
+      end
+    end
+  end
+
+  -- Terminal can't be given arguments, so write a small script and open that.
+  local folder = os.getenv("HOME") .. "/Library/Caches/cast-fernseher"
+  local script = folder .. "/Cast from VLC.command"
+  os.execute("/bin/mkdir -p " .. quote(folder))
+  local f, err = io.open(script, "w")
+  if not f then return "Could not write " .. script .. ": " .. tostring(err) end
+  f:write("#!/bin/zsh\nexec " .. table.concat(args, " ") .. "\n")
+  f:close()
+  os.execute("/bin/chmod 700 " .. quote(script))
+  vlc.playlist.stop()
+  os.execute("/usr/bin/open -a Terminal " .. quote(script))
+  vlc.msg.info("[cast_fernseher] started " .. path)
+end
+
+function activate()
+  local message = cast()
+  if message then fail(message) else vlc.deactivate() end
+end
+
+function deactivate()
+  if dialog then dialog:delete(); dialog = nil end
+end
+
+function close()
+  vlc.deactivate()
+end

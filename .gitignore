@@ -1,0 +1,9 @@
+# Only the code belongs here: never films, subtitles or the address of the TV.
+*
+!.gitignore
+!README.md
+!Cast Fernseher.command
+!cast_fernseher.py
+!install.sh
+!vlc/
+!vlc/cast_fernseher.lua
