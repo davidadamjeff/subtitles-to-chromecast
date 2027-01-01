@@ -210,10 +210,11 @@ class App:
     def notice(self, message, ok=True, then="back"):
         """Show a message until the user presses a key, and return that key."""
         room = min(shutil.get_terminal_size().columns, 100) - 6
+        lines = [line for part in str(message).split("\n") for line in textwrap.wrap(part, room) or [""]]
         self.keys = []
         while True:
             self.draw([f"  {good('✓') if ok else bad('✗')} {line}" if i == 0 else f"    {line}"
-                       for i, line in enumerate(textwrap.wrap(str(message), room))], [("any key", then), *([("q", "exit")] if then == "search again" else [])])
+                       for i, line in enumerate(lines)], [("any key", then), *([("q", "exit")] if then == "search again" else [])])
             key = self.key(1)
             if key:
                 return key

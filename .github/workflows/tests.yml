@@ -1,0 +1,31 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get uv and ffmpeg
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            brew install --quiet uv ffmpeg
+          else
+            sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+            pipx install uv
+          fi
+      - name: Install and start
+        run: |
+          ./install.sh
+          if [ "$RUNNER_OS" = macOS ]; then "./Cast with subtitles.command" --version; else ./cast-with-subtitles --version; fi
+      - name: Test
+        run: uv run tests/test_launcher.py

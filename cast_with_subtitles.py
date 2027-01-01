@@ -16,6 +16,7 @@ import zeroconf
 from pychromecast.discovery import CastBrowser, SimpleCastListener
 
 sys.dont_write_bytecode = True
+import doctor
 import history
 import mkv
 import settings
@@ -919,6 +920,7 @@ def watch(app, a, tv, state, vlc):
 def main():
     p = argparse.ArgumentParser(description="Play local videos on a Chromecast, with their subtitles.")
     p.add_argument("--version", action="version", version=update.VERSION)
+    p.add_argument("--doctor", action="store_true", help="check that everything needed is in place, without playing anything")
     p.add_argument("video", nargs="?", help="part of the file name, or a full path")
     p.add_argument("--tv", help="part of the TV's name, or its IP address")
     p.add_argument("--sub", help="language such as eng, en or English, or none")
@@ -927,6 +929,8 @@ def main():
     p.add_argument("--start", type=float, help="offer to continue from this many seconds in")
     p.add_argument("--seconds", type=float, help="stop after this many seconds (for testing)")
     a = p.parse_args()
+    if a.doctor:
+        sys.exit(1 if doctor.run(sys.modules[__name__]) else 0)
 
     failed = None
     on_stop(leave)

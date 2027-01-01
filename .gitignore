@@ -17,4 +17,12 @@
 !system.py
 !settings.py
 !mkv.py
+!doctor.py
+!CHANGELOG.md
+!docs/*.md
+!tests/
+!tests/*.py
+!.github/
+!.github/workflows/
+!.github/workflows/tests.yml
 !cast-with-subtitles

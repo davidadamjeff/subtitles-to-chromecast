@@ -19,6 +19,7 @@ one direct dependency, `pychromecast`, which `uv` fetches from PyPI along with w
 | `update.py` | `git fetch` and a fast-forward merge from this repo's `main`, then restarts |
 | `history.py` | Saves how far each video was watched |
 | `mkv.py` | Repackages `.mkv` videos as temporary `.mp4` files with ffmpeg, and removes them after playing |
+| `doctor.py` | `--doctor`: checks the setup without playing anything |
 | `settings.py` | Reads `settings.txt` in this folder, and creates it with the defaults on the first start |
 | `vlc/cast_with_subtitles.lua` | VLC extension. Writes a small script and opens it in Terminal to hand over the video |
 
@@ -62,6 +63,34 @@ Report what you found, including anything that doesn't match this list. If somet
    ```
 
 The menus need a real terminal window, so leave the first run to the user.
+
+## Change the code
+
+Run the tests first and last. They need ffmpeg, but no TV, and take about 20 seconds:
+
+```bash
+uv run tests/test_launcher.py
+```
+
+GitHub runs them on macOS and Ubuntu at every push. Raise `VERSION` in `update.py` and add the version to
+`CHANGELOG.md`. New files have to be added to `.gitignore`, which leaves out everything it doesn't name, so that videos
+never end up in the repository.
+
+These look like they could be simplified, but each one is there for a reason:
+
+| What | Why |
+|---|---|
+| Only IPv4 is used to find and reach the TV | Casting to a Chromecast over IPv6 can fail |
+| `stop_tv()` waits up to 15 seconds for the player when the user leaves during the start | The TV may open it after the launcher has quit, and keep playing |
+| The clean-up in `watch()` is tried again if it is interrupted | Closing the window sends a signal that can arrive in the middle of it, which left the TV on |
+| An `OSError` while starting counts as leaving | A closed window can show up as a failed write instead of a signal |
+| `stop_tv()` checks what the TV is playing | Someone else may have started another video on it, which should be left alone |
+| `lsof` finds VLC's video, and AppleScript is only used once it is picked | `lsof` needs no permission. AppleScript makes macOS ask for one |
+| The script that the VLC extension writes replaces itself | The position in it is only right the first time. After that it is a plain shortcut to the launcher |
+| Names are compared in one Unicode form and without case | macOS and downloaded files store å in two different ways |
+| Every text file is read and written with `encoding="utf-8"` | Some Linux systems use another encoding by default |
+| A subtitle's temporary file has the process number in its name | Two launchers can prepare the same subtitle at once |
+| `doctor.py` leaves out the TV's name, addresses and the home folder | The result is pasted into public issues |
 
 ## Tell the user
 

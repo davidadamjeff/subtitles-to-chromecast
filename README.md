@@ -63,6 +63,8 @@ The installer shows how to get uv and ffmpeg if they're missing. Put videos in `
 ~/Videos/Chromecast/cast-with-subtitles
 ```
 
+- Something wrong? Add `--doctor` to that command to check the setup, and paste the result when you
+  [open an issue](https://github.com/davidadamjeff/subtitles-to-chromecast/issues).
 - The VLC extension and **Fetch from VLC** are only on the Mac for now.
 - If no TV is found, or the video doesn't start, a firewall may be blocking the TV. With `ufw`, let it through with its
   IP address: `sudo ufw allow from 192.168.1.50`.
@@ -166,9 +168,9 @@ What you give on the command line goes before the settings. Updates leave the fi
 
 ## Updating
 
-Press U (or Ctrl+U) in a menu. If GitHub has a newer version, the launcher offers to install it and restart. It never
+Press U (or Ctrl+U) in a menu. If GitHub has a newer version, the launcher shows what's new, and offers to install it and restart. It never
 checks by itself, and never overwrites files you have changed. This needs a copy made with `git clone`; with a ZIP,
-download the new one instead.
+download the new one instead. Earlier versions are in the [changelog](CHANGELOG.md).
 
 ## Permissions
 
@@ -186,6 +188,16 @@ Privacy & Security.
 - **Accept incoming network connections:** only if the macOS firewall is on. The Chromecast fetches the video from the Mac.
 
 If you downloaded this as a ZIP, macOS may block the first double-click. Allow it in System Settings > Privacy & Security.
+
+## Troubleshooting
+
+`--doctor` checks the setup without playing anything:
+
+```bash
+"$HOME/Movies/Chromecast/Cast with subtitles.command" --doctor
+```
+
+See [Troubleshooting](docs/troubleshooting.md) for the most common problems.
 
 ## Limits
 

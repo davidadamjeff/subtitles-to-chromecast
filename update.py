@@ -4,7 +4,7 @@ from pathlib import Path
 
 import system
 
-VERSION = "v1.14"
+VERSION = "v1.15"
 REPO = "github.com/davidadamjeff/subtitles-to-chromecast"
 FOLDER = Path(__file__).resolve().parent
 LAUNCHER = FOLDER / system.LAUNCHER
@@ -44,6 +44,25 @@ def check():
     return found[1] if found else "A new version"
 
 
+def news():
+    """Return what has changed since this copy, from the changelog that check() fetched."""
+    text = git("show", "FETCH_HEAD:CHANGELOG.md", error="Couldn't read what's new.")
+    return since(text, VERSION)
+
+
+def since(changelog, version):
+    """Return the changes in the versions after this one, as lines for the screen."""
+    lines = []
+    for line in changelog.split("\n"):
+        if line.startswith("## "):
+            if line.split()[1] == version:
+                break
+            lines.append(line[3:])
+        elif lines and line.startswith("- "):
+            lines.append(f"· {line[2:]}")
+    return "\n".join(lines[:14] + [f"… and more, on {REPO}"] if len(lines) > 14 else lines)
+
+
 def install():
     """Move this copy to what check() fetched, without ever overwriting local changes."""
     git("merge", "--ff-only", "--quiet", "FETCH_HEAD",
@@ -61,7 +80,10 @@ def offer(app):
             app.notice(f"You have the latest version, {VERSION}.")
             return
         title = f"{new} is available" if new != VERSION else "There are new changes"
-        if app.menu(title, [("Update and restart", f"you have {VERSION}"), ("Not now", "")], 0, update=False) != 0:
+        options = [("Update and restart", f"you have {VERSION}"), ("What's new", ""), ("Not now", "")]
+        while (picked := app.menu(title, options, 0, update=False)) == 1:
+            app.notice(news() or "The changelog says nothing about it.")
+        if picked != 0:
             return
         app.wait("Updating …", install)
     except Failed as e:
