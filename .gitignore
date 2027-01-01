@@ -15,4 +15,5 @@
 !docs/*.png
 !AGENTS.md
 !system.py
+!settings.py
 !cast-with-subtitles

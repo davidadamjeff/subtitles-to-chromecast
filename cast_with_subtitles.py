@@ -16,11 +16,11 @@ from pychromecast.discovery import CastBrowser, SimpleCastListener
 
 sys.dont_write_bytecode = True
 import history
+import settings
 import system
 import ui
 import update
 
-FOLDER = Path(__file__).resolve().parent
 CACHE = system.CACHE
 LAST_TV = CACHE / "last-tv.txt"
 FFMPEG, FFPROBE = shutil.which("ffmpeg"), shutil.which("ffprobe")
@@ -277,15 +277,23 @@ def by_name(name):
 
 
 def find_videos(text):
-    """Return the videos in this folder and its subfolders whose path contains text, if any, in order."""
-    videos = []
-    for folder, subfolders, names in os.walk(FOLDER):
-        subfolders[:] = [f for f in subfolders if not f.startswith(".")]
-        videos += [Path(folder, n) for n in names if n.lower().endswith(VIDEOS) and not n.startswith(".")]
-    videos = [v for v in videos if (text or "").lower() in str(v.relative_to(FOLDER)).lower()]
-    if text and not videos:
-        raise Problem(f"No video matching '{text}' in {FOLDER}.")
-    return sorted(videos, key=lambda v: [by_name(part) for part in v.relative_to(FOLDER).parts])
+    """Return the videos in the chosen folders and their subfolders whose path contains text, if any, in order."""
+    found = []
+    for top in settings.folders:
+        videos = []
+        for folder, subfolders, names in os.walk(top):
+            subfolders[:] = [f for f in subfolders if not f.startswith(".")]
+            videos += [Path(folder, n) for n in names if n.lower().endswith(VIDEOS) and not n.startswith(".")]
+        videos = [v for v in videos if (text or "").lower() in str(v.relative_to(top)).lower()]
+        found += sorted(videos, key=lambda v: [by_name(part) for part in v.relative_to(top).parts])
+    if text and not found:
+        raise Problem(f"No video matching '{text}' in {' or '.join(map(str, settings.folders))}.")
+    return found
+
+
+def listed(path):
+    """Whether a folder has a row of its own. The chosen folders only do if there are several."""
+    return any(top in path.parents for top in settings.folders) or len(settings.folders) > 1 and path in settings.folders
 
 
 def one_video(text):
@@ -302,7 +310,7 @@ def unfold(videos, unfolded):
     """Return the visible rows as [(depth, path, number of videos in it or None)], given the unfolded folders."""
     rows, seen = [], set()
     for video in videos:
-        parents = [p for p in reversed(video.parents) if FOLDER in p.parents]
+        parents = [p for p in reversed(video.parents) if listed(p)]
         for depth, folder in enumerate(parents):
             if folder not in seen:
                 seen.add(folder)
@@ -326,8 +334,8 @@ def choose_video(app, a, state, vlc):
         videos = find_videos(a.video)
         last = history.last(videos)
         if not (videos or vlc or state.given or last):
-            raise Problem(f"Put .mp4 or .m4v videos in {FOLDER} first.")
-        if a.video and not state.unfolded:
+            raise Problem(f"Put .mp4 or .m4v videos in {' or '.join(map(str, settings.folders))} first.")
+        if a.video and state.unfolded <= set(settings.folders):
             state.unfolded = {p for v in videos for p in v.parents}
         rows = unfold(videos, state.unfolded)
         new = [path for _, path, count in rows if count is None and path not in state.lengths]
@@ -379,7 +387,7 @@ def choose_video(app, a, state, vlc):
         path = state.at if isinstance(state.at, Path) else None
         if folding:
             # Left folds the folder you are on or in.
-            inside = next((p for p in [path, *path.parents] if p in state.unfolded and FOLDER in p.parents), None) \
+            inside = next((p for p in [path, *path.parents] if p in state.unfolded and listed(p)), None) \
                 if path else None
             if inside:
                 state.unfolded.discard(inside)
@@ -461,7 +469,7 @@ def recent(folder, since):
 def downloads(video, since):
     """Return subtitle files that appeared after the given time, newest first, as [(name, path, name in zip)]."""
     found = []
-    for folder in {video.parent, system.downloads()}:
+    for folder in {video.parent, settings.downloads or system.downloads()}:
         entries = recent(folder, since)
         # Safari unpacks archives into a folder of their own.
         entries += [f for e in entries if e.is_dir() for f in recent(e, 0)]
@@ -549,7 +557,8 @@ def first_subtitle(app, video, subs, code, number, language, last):
             raise Problem(f"No '{code}' subtitle. Available: {', '.join(s[0] for s in subs) or 'none'}")
         return found
     options = [("Off", "")] + [(s[1], "") for s in subs] + [(f"Search online for {search_title(video)}", "opens Google in your browser")]
-    default = next((i for i, s in enumerate(subs, 1) if s[0] == language), 1 if subs else 0)
+    default = next((i for i, s in enumerate(subs, 1) if s[0].lower() == language),
+                   1 if subs and language != "none" else 0)
     default = next((i for i, o in enumerate(options[:-1]) if o[0] == last), default)
     default = next((i for i, s in enumerate(subs, 1) if s[3] == number), default)
     picked = app.menu("Which subtitle?" if subs else "This video has no subtitles", options, default)
@@ -585,7 +594,7 @@ def play(app, cast, base, video, subs, active, start, seconds, back, started=lam
 
     def begin():
         mc.play_media(f"{base}/video.mp4", "video/mp4", title=video.stem, current_time=start,
-                      media_info={"tracks": tracks, "textTrackStyle": STYLE,
+                      media_info={"tracks": tracks, "textTrackStyle": {**STYLE, "fontScale": settings.subtitle_size},
                                   "metadata": {"metadataType": 0, "title": video.stem}})
         mc.block_until_active(timeout=30)
         for _ in range(60):
@@ -630,7 +639,7 @@ def play(app, cast, base, video, subs, active, start, seconds, back, started=lam
         elif key in ("left", "right"):
             # Right after a jump the TV may still report the old position, so count on from where we asked it to go.
             now = target if time.time() - jumped < 2 else st.adjusted_current_time or 0
-            target, jumped = max(now + (30 if key == "right" else -30), 0), time.time()
+            target, jumped = max(now + (settings.jump if key == "right" else -settings.jump), 0), time.time()
             mc.seek(target)
         elif key == "s" and subs:
             picked = app.menu("Which subtitle?", [("Off", "")] + [(s[1], "") for s in subs],
@@ -657,13 +666,27 @@ def leave(*_):
 
 
 def run(app, a):
+    try:
+        settings.load()
+    except ValueError as e:
+        raise Problem(f"{settings.FILE.name} {e}")
     given = one_video(a.video)
     if given:
         a.video = None
     find_videos(a.video)  # complains right away if nothing matches
     vlc = system.MAC and not a.video and any((f / "VLC.app").exists() for f in (Path("/Applications"), Path.home() / "Applications"))
-    state = argparse.Namespace(unfolded=set(), lengths={}, at=GIVEN, given=given)
-    tv = choose_tv(app, a.tv, False)
+    missing = [str(f) for f in settings.folders if not f.is_dir()]
+    if missing:
+        app.notice(f"Can't find {' or '.join(missing)}. Is the disk connected? The folders are set in {settings.FILE.name}.",
+                   ok=False, then="continue")
+    state = argparse.Namespace(unfolded=set(settings.folders), lengths={}, at=GIVEN, given=given)
+    try:
+        tv = choose_tv(app, a.tv or settings.tv, False)
+    except Problem as e:
+        if a.tv:
+            raise
+        app.notice(f"{e}. The TV is set in {settings.FILE.name}.", ok=False, then="choose another")
+        tv = choose_tv(app, None, True)
     while not watch(app, a, tv, state, vlc):
         app.info[0] = ""
         tv = choose_tv(app, None, True)
@@ -704,7 +727,7 @@ def watch(app, a, tv, state, vlc):
     cast, starting, files, server = None, threading.Event(), {}, serve_on(my_ip)
     server.files = files
     base = f"http://{my_ip}:{server.server_address[1]}"
-    language, rounds = None, 0
+    language, rounds = settings.subtitle, 0
     try:
         while True:
             picked = choose_video(app, a, state, vlc)
@@ -739,7 +762,7 @@ def watch(app, a, tv, state, vlc):
                 active = added or first_subtitle(app, video, subs, a.sub, number, language, last)
             if active is None:
                 continue
-            language = subs[active - 1][0] if active else language
+            language = subs[active - 1][0].lower() if active else language
             if from_vlc:
                 at = app.wait("Asking VLC where you are …", lambda: position_in_vlc(video))
                 if at is None:
@@ -764,7 +787,7 @@ def watch(app, a, tv, state, vlc):
             if a.seconds:
                 return True
             a.start = a.sub = a.sub_number = a.from_vlc = None
-            if how == GIVEN and FOLDER in video.parents:
+            if how == GIVEN and any(top in video.parents for top in settings.folders):
                 state.given = None  # it is in the list
             if position is None and not from_vlc:
                 # Ended by itself: move on to the next one in the same folder.

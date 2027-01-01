@@ -79,6 +79,7 @@ If yours isn't found, give its IP address: `--tv 192.168.1.50`. Esc in the video
 ## Use on its own
 
 Put videos in the `Chromecast` folder and double-click `Cast with subtitles.command`. Pick a TV, a video and a subtitle.
+To keep videos somewhere else, see [Settings](#settings).
 
 It also works from a terminal, with part of a video's name or the path of a video anywhere on the Mac:
 
@@ -126,7 +127,7 @@ the launcher's list.
 | Number | Pick that row | |
 | Enter | Confirm | |
 | Space | | Pause / play |
-| ← / → | | Back / forward 30 s |
+| ← / → | Fold / unfold a folder | Back / forward 30 s |
 | S | | Choose subtitle |
 | Esc | Back one step | Stop, back to the videos |
 | U | Check for an update | |
@@ -134,6 +135,28 @@ the launcher's list.
 
 Q also closes the Terminal window if you started by double-clicking. Keep the window open and the Mac awake
 while watching.
+
+## Settings
+
+The first start creates `settings.txt` in the `Chromecast` folder, with the defaults filled in. Change a value, save, and
+start the launcher again:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `folders` | `["."]` | Where to look for videos. `"."` is the `Chromecast` folder. With several folders, each gets its own row |
+| `tv` | `""` | TV to use, by part of its name or its IP address. Empty uses the only one, or asks |
+| `subtitle` | `""` | Subtitle to suggest: a language code such as `"eng"`, or `"none"` |
+| `subtitle_size` | `1.0` | Size of the subtitles, from 0.5 to 3 |
+| `jump` | `30` | Seconds that ← and → jump |
+| `downloads` | `""` | Where your browser saves downloads, for Search online. Empty is the normal Downloads folder |
+
+For example, to add a folder and an external disk:
+
+```toml
+folders = [".", "~/Movies/Series", "/Volumes/My disk/Films"]
+```
+
+What you give on the command line goes before the settings. Updates leave the file alone. Delete it to get the defaults back.
 
 ## Updating
 
@@ -151,7 +174,7 @@ Privacy & Security.
 
 - **Terminal wants to find devices on your local network:** needed to find the Chromecast and send it the video.
 - **Terminal wants to access your Downloads, Desktop or Documents folder:** only if the videos or this
-  folder are there, or when you search online for a subtitle, to spot the file you download.
+  folder are there (the same goes for external disks), or when you search online for a subtitle, to spot the file you download.
 - **Terminal wants to control VLC:** only if you pick Fetch from VLC, to read the position and stop VLC.
 - **Terminal wants to control Terminal:** only to close the launcher's own window when you exit. You can say no.
 - **Accept incoming network connections:** only if the macOS firewall is on. The Chromecast fetches the video from the Mac.

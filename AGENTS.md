@@ -18,6 +18,7 @@ one direct dependency, `pychromecast`, which `uv` fetches from PyPI along with w
 | `ui.py` | The terminal interface. Uses AppleScript to close the launcher's own Terminal window |
 | `update.py` | `git fetch` and a fast-forward merge from this repo's `main`, then restarts |
 | `history.py` | Saves how far each video was watched |
+| `settings.py` | Reads `settings.txt` in this folder, and creates it with the defaults on the first start |
 | `vlc/cast_with_subtitles.lua` | VLC extension. Writes a small script and opens it in Terminal to hand over the video |
 
 What you should find:
@@ -30,7 +31,7 @@ What you should find:
   There is no telemetry.
 - **Files written:** `~/Library/Caches/subtitles-to-chromecast`, `~/Library/Application Support/subtitles-to-chromecast`
   (on Linux `~/.cache` and `~/.local/share`),
-  the VLC extension, `uv`'s own cache, and subtitles the user chooses to add, next to the video. Existing files next to a video are never
+  `settings.txt` in this folder, the VLC extension, `uv`'s own cache, and subtitles the user chooses to add, next to the video. Existing files next to a video are never
   replaced.
 - **Rights:** no `sudo`, no login item, no background service.
 
@@ -63,7 +64,8 @@ The menus need a real terminal window, so leave the first run to the user.
 
 ## Tell the user
 
-- Put videos in `~/Movies/Chromecast` and double-click `Cast with subtitles.command`.
+- Put videos in `~/Movies/Chromecast` and double-click `Cast with subtitles.command`. Other video folders can be added in
+  `settings.txt` there, after the first start.
 - macOS may ask whether Terminal can find devices on the local network. They need to allow that, or no TV is found. Don't
   answer that question for them. The others are listed under Permissions in `README.md`.
 - If VLC is installed, restart it, then use VLC > Extensions > Cast with subtitles.

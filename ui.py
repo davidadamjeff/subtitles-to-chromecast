@@ -1,6 +1,8 @@
 """A small full-screen terminal interface: header with logo, arrow-key menus, spinner and player view."""
 import os, re, select, shutil, subprocess, sys, termios, textwrap, threading, time, tty, unicodedata
 
+import settings
+
 TRUECOLOR = os.environ.get("COLORTERM") in ("truecolor", "24bit")
 GRADIENT = [(66, 133, 244), (124, 92, 240), (217, 70, 160), (245, 130, 60)]
 LOGO = ["▄▄▄▄▄▄▄▄▄▄▄▄▄▄",
@@ -228,7 +230,7 @@ class App:
             if duration and state == "playing" else ""
         self.draw([f"  {bold(fit(video, cols - 4))}", "", f"  {line}",
                    f"  {times}{dim(ends.rjust(max(bar - len(times), 0)))}", "", left],
-                  [("space", "pause" if state != "paused" else "play"), ("←/→", "30 s"), ("s", "subtitle"),
+                  [("space", "pause" if state != "paused" else "play"), ("←/→", f"{settings.jump:g} s"), ("s", "subtitle"),
                    ("esc", back), ("q", "exit")])
 
 
