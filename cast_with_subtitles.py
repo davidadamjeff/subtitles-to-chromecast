@@ -3,7 +3,8 @@
 # dependencies = ["pychromecast>=14,<15"]
 # ///
 """Cast local videos to a Chromecast, with their subtitles as WebVTT (no re-encoding)."""
-import argparse, hashlib, json, os, re, shutil, signal, socket, subprocess, sys, threading, time, unicodedata, zipfile
+import argparse, hashlib, json, os, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import unicodedata, zipfile, zlib
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -59,14 +60,18 @@ def convert(source, outputs):
         cmd += [*mapping, "-c:s", "webvtt", "-f", "webvtt", f"{vtt}.part"]
     if subprocess.run(cmd, input=read_text(source).encode() if side else b"", capture_output=True).returncode:
         raise Problem(f"Couldn't read the subtitles in {source.name}.")
+    # ffmpeg turns a file that isn't subtitles, such as a web page, into an empty list without complaining.
+    if side and "-->" not in Path(f"{outputs[0][1]}.part").read_text():
+        raise Problem(f"There are no subtitles in {source.name}.")
     for _, vtt in outputs:
         Path(f"{vtt}.part").rename(vtt)
 
 
-def subtitles(video):
+def subtitles(video, broken=None):
     """Return [(language, label, vtt_path, position)] for embedded tracks and .srt/.vtt files beside the video.
 
     The position counts every subtitle track, as VLC does, including picture-based ones that can't be used here.
+    Files that can't be read are left out, and their names added to broken.
     """
     st = video.stat()
     out = CACHE / hashlib.sha1(f"{video}{st.st_size}{st.st_mtime_ns}".encode()).hexdigest()[:16]
@@ -95,9 +100,13 @@ def subtitles(video):
             vtt = out / f"{side.name}.{st.st_size}.{st.st_mtime_ns}.vtt"
             lang = side.stem[len(video.stem):].strip(". ") or "und"
             name = side.name if lang == "und" or lang.isdigit() else f"{LANGUAGES.get(lang, lang)} ({side.suffix} file)"
-            found.append((lang, name, vtt, position))
-            if not vtt.exists():
-                convert(side, [([], vtt)])
+            try:
+                if not vtt.exists():
+                    convert(side, [([], vtt)])
+                found.append((lang, name, vtt, position))
+            except (Problem, OSError):
+                if broken is not None:
+                    broken.append(side.name)
     return found
 
 
@@ -309,26 +318,29 @@ def choose_video(app, a, state, vlc):
                 detail = f"{count} video{'s' * (count != 1)}"
             options.append(("  " * depth + mark + name, detail))
         paths = [path for _, path, _ in rows]
-        selected = paths.index(state.at) if state.at in paths else 0
         head, opened = [], video_in_vlc() if vlc else None
         last = None if a.video else history.last(videos)
-        if vlc:
-            head.append((FROM_VLC, "Fetch from VLC", opened.stem if opened else "no video open right now"))
+        if opened or (vlc and not videos and not last):
+            head.append((FROM_VLC, "Fetch from VLC", opened.stem if opened else "open an .mp4 or .m4v video there first"))
         if last:
             head.append((CONTINUE, "Continue last video", f"{ui.clock(last[1]['position'])} @ {last[0].stem}"))
-        if state.at in paths:
-            selected += len(head)
+        keys = [h[0] for h in head] + paths
+        if state.at in keys:
+            selected = keys.index(state.at)
         else:
             # Suggest what is open in VLC, then the last video, then the first in the list.
             selected = 0 if opened or not (paths or last) else len(head) - bool(last)
-        options = [h[1:] for h in head] + options
-        paths = [None] * len(head) + paths
-        picked = app.menu("What do you want to watch?", options, selected, "back to TVs", zero=vlc, tree=True,
-                          head=len(head))
+        picked = app.menu("What do you want to watch?", [h[1:] for h in head] + options, selected, "back to TVs",
+                          zero=bool(head), tree=True, head=len(head),
+                          changed=(lambda: video_in_vlc() != opened) if vlc else None)
         if picked is None:
             return None
+        if picked == ui.CHANGED:
+            state.at = keys[app.selected]
+            continue
         folding = picked < 0
-        path = paths[-1 - picked if folding else picked]
+        state.at = keys[-1 - picked if folding else picked]
+        path = state.at if isinstance(state.at, Path) else None
         if folding:
             # Left folds the folder you are on or in.
             inside = next((p for p in [path, *path.parents] if p in state.unfolded and FOLDER in p.parents), None) \
@@ -336,7 +348,7 @@ def choose_video(app, a, state, vlc):
             if inside:
                 state.unfolded.discard(inside)
                 state.at = inside
-        elif path is None and head[picked][0] == CONTINUE:
+        elif state.at == CONTINUE:
             state.at = last[0]
             return last[0], CONTINUE
         elif path is None:
@@ -388,38 +400,65 @@ def search_title(video):
     return short.strip(" -") or name
 
 
+def recent(folder, since):
+    """Return what appeared in a folder after the given time, leaving out anything that can't be read."""
+    found = []
+    try:
+        for entry in folder.iterdir():
+            try:
+                if entry.stat().st_ctime > since:
+                    found.append(entry)
+            except OSError:
+                pass  # a broken link, or gone again
+    except OSError:
+        pass
+    return found
+
+
 def downloads(video, since):
     """Return subtitle files that appeared after the given time, newest first, as [(name, path, name in zip)]."""
     found = []
     for folder in {video.parent, Path.home() / "Downloads"}:
-        try:
-            entries = [e for e in folder.iterdir() if e.stat().st_ctime > since]
-            # Safari unpacks archives into a folder of their own.
-            entries += [f for e in entries if e.is_dir() for f in e.iterdir()]
-        except OSError:
-            continue
+        entries = recent(folder, since)
+        # Safari unpacks archives into a folder of their own.
+        entries += [f for e in entries if e.is_dir() for f in recent(e, 0)]
         for e in entries:
-            if e.suffix.lower() in SIDE_FILES:
-                found.append((e.stat().st_ctime, e.name, e, None))
-            elif e.suffix.lower() == ".zip":
-                try:
+            try:
+                if e.suffix.lower() in SIDE_FILES:
+                    found.append((e.stat().st_ctime, e.name, e, None))
+                elif e.suffix.lower() == ".zip":
                     with zipfile.ZipFile(e) as z:
                         found += [(e.stat().st_ctime, Path(i.filename).name, e, i.filename) for i in z.infolist()
                                   if Path(i.filename).suffix.lower() in SIDE_FILES and i.file_size < 5_000_000]
-                except (OSError, zipfile.BadZipFile):
-                    pass  # still downloading, or not for us
+            except (OSError, zipfile.BadZipFile):
+                pass  # still downloading, or not for us
     return [f[1:] for f in sorted(found, key=lambda f: f[0], reverse=True)]
 
 
 def add_subtitle(video, path, inside):
-    """Copy a downloaded subtitle next to the video under the video's name, never replacing a file."""
-    data = zipfile.ZipFile(path).read(inside) if inside else path.read_bytes()
-    suffix, number = Path(inside or path).suffix.lower(), 1
-    target = video.with_name(video.stem + suffix)
-    while target.exists():
-        number += 1
-        target = video.with_name(f"{video.stem}.{number}{suffix}")
-    target.write_bytes(data)
+    """Copy a downloaded subtitle next to the video under the video's name, never replacing a file.
+
+    Raises Problem, and adds nothing, if there are no subtitles in it.
+    """
+    name = Path(inside or path).name
+    try:
+        if inside:
+            with zipfile.ZipFile(path) as z:
+                data = z.read(inside)
+        else:
+            data = path.read_bytes()
+        with tempfile.TemporaryDirectory() as folder:
+            draft = Path(folder, name)
+            draft.write_bytes(data)
+            convert(draft, [([], Path(folder, "check"))])
+        suffix, number = draft.suffix.lower(), 1
+        target = video.with_name(video.stem + suffix)
+        while target.exists():
+            number += 1
+            target = video.with_name(f"{video.stem}.{number}{suffix}")
+        target.write_bytes(data)
+    except (OSError, RuntimeError, zipfile.BadZipFile, zlib.error) as e:
+        raise Problem(f"Couldn't use {name}: {e}")
 
 
 def search_online(app, video):
@@ -435,8 +474,13 @@ def search_online(app, video):
             if picked is None:
                 return False
             if picked < len(new):
-                add_subtitle(video, *new[picked][1:])
-                return True
+                try:
+                    add_subtitle(video, *new[picked][1:])
+                    return True
+                except Problem as e:
+                    app.notice(f"{e} Try another one.", ok=False, then="keep looking")
+                    ignored.add(new[picked][1:])
+                    continue
             ignored.update(d[1:] for d in new)
         app.waiting(frame, f"Searching the web for {search_title(video)}",
                     ["Download an .srt or .zip file in your browser.", "It shows up here by itself."], "back")
@@ -604,7 +648,10 @@ def watch(app, a, tv, only, state, vlc):
                         return False
                     continue
             last = seen["subtitle"] if seen else None
-            subs = app.wait("Preparing subtitles …", lambda: subtitles(video))
+            broken = []
+            subs = app.wait("Preparing subtitles …", lambda: subtitles(video, broken))
+            if broken:
+                app.notice(f"Left out {', '.join(broken)}: no subtitles could be read from it.", ok=False, then="continue")
             names = ["Off"] + [s[1] for s in subs]
             if how == CONTINUE and last in names:
                 active = names.index(last)

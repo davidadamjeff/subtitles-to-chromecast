@@ -56,6 +56,9 @@ def fit(text, limit):
     return out + "…"
 
 
+CHANGED = "changed"
+
+
 class Quit(Exception):
     """The user chose to leave the program."""
 
@@ -108,13 +111,16 @@ class App:
         k = self.keys.pop(0) if self.keys else ""
         return KEYS.get(k, k.lower())
 
-    def menu(self, question, options, selected=0, back="back", zero=False, update=True, tree=False, head=0):
+    def menu(self, question, options, selected=0, back="back", zero=False, update=True, tree=False, head=0, changed=None):
         """Let the user pick one of [(label, detail)]. Returns its index, or None for Esc.
 
         Esc goes back one step; on the first screen, where back is None, it does nothing. Q raises Quit.
 
         Rows are numbered from 1, or from 0 with zero. The first head rows are set apart. Typing a number picks that
         row: at once if no longer number could be meant, otherwise after a short pause.
+
+        If changed is given, it is asked every second. When it says yes, CHANGED is returned, and self.selected has
+        the row, so that the menu can be shown again with new contents.
 
         In a tree, Left returns -1 - index, to fold the folder there, instead of going back.
         """
@@ -146,6 +152,9 @@ class App:
             k = self.key(0.8 if typed else 1)
             if k is None and typed:
                 return selected
+            if k is None and changed and changed():
+                self.selected = selected
+                return CHANGED
             if k and k in "0123456789":
                 number = int(typed + k)
                 if first <= number <= last:

@@ -69,11 +69,12 @@ video's name, so it's there next time too. Nothing is downloaded automatically.
 
 ## Use from VLC
 
-Open a video and choose VLC > Extensions > Cast with subtitles. It continues from the same position
-with the same subtitle, or asks for one if subtitles are off in VLC. Playback in VLC stops, and a Terminal window takes over, where you pick the TV if there are several.
+Open a video and choose VLC > Extensions > Cast with subtitles. Playback in VLC stops, and a Terminal window takes over.
+It offers to continue from where VLC was, with the same subtitle, or asks for one if subtitles are off in VLC. If there
+are several TVs, you pick one first.
 
-You can also start from the other end: **Fetch from VLC**, first in the launcher's video list, fetches the video VLC has open and
-continues from the same position. That works without the extension.
+You can also start from the other end: when VLC has a video open, the launcher's list starts with **Fetch from VLC**,
+which offers to continue from the same place. That works without the extension.
 
 ## Keys
 
@@ -110,6 +111,7 @@ Privacy & Security.
 - **Terminal wants to access your Downloads, Desktop or Documents folder:** only if the videos or this
   folder are there, or when you search online for a subtitle, to spot the file you download.
 - **Terminal wants to control VLC:** only if you pick Fetch from VLC, to read the position and stop VLC.
+- **Terminal wants to control Terminal:** only to close the launcher's own window when you exit. You can say no.
 - **Accept incoming network connections:** only if the macOS firewall is on. The Chromecast fetches the video from the Mac.
 
 If you downloaded this as a ZIP, macOS may block the first double-click. Allow it in System Settings > Privacy & Security.
