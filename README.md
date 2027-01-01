@@ -88,7 +88,7 @@ It also works from a terminal, with part of a video's name or the path of a vide
 "./Cast with subtitles.command" "/path/to/video.mp4" --start 600
 ```
 
-`--tv` takes part of the TV's name or its IP address. `--sub` takes a language code such as `eng`, or `none`. `--start` is in seconds.
+`--tv` takes part of the TV's name or its IP address. `--sub` takes a language such as `eng`, `en` or `English`, or `none`. `--start` is in seconds.
 
 Subfolders, such as one per series, show up as rows too. Enter, → or the row's number unfolds a folder, and the same
 again folds it. ← folds the folder you are in.
@@ -101,6 +101,12 @@ finished.
 
 Positions are saved while you watch, so they survive the Mac or TV being switched off. They are kept only on your
 computer, on a Mac in `~/Library/Application Support/subtitles-to-chromecast/positions.json`. Delete the file to forget everything.
+
+### Which subtitles are listed
+
+All of them: the ones inside the video, and every `.srt` and `.vtt` file in the same folder, except files named after
+another video there. Files with the video's name, such as `Video.srt` or `Video.en.srt`, come first. If there are several
+videos in the folder, a file that matches none of them is listed but not suggested.
 
 ### No subtitle?
 
@@ -145,7 +151,7 @@ start the launcher again:
 |---|---|---|
 | `folders` | `["."]` | Where to look for videos. `"."` is the `Chromecast` folder. With several folders, each gets its own row |
 | `tv` | `""` | TV to use, by part of its name or its IP address. Empty uses the only one, or asks |
-| `subtitle` | `""` | Subtitle to suggest: a language code such as `"eng"`, or `"none"` |
+| `subtitle` | `""` | Subtitle to suggest: a language such as `"eng"`, `"en"` or `"English"`, or `"none"` |
 | `subtitle_size` | `1.0` | Size of the subtitles, from 0.5 to 3 |
 | `jump` | `30` | Seconds that ← and → jump |
 | `downloads` | `""` | Where your browser saves downloads, for Search online. Empty is the normal Downloads folder |
@@ -185,7 +191,7 @@ If you downloaded this as a ZIP, macOS may block the first double-click. Allow i
 
 - Mac, and Linux as an experiment. Windows isn't supported.
 - `.mp4` and `.m4v` only, with codecs the Chromecast can play itself (H.264 and AAC are safe).
-- Text subtitles only: embedded tracks, or `.srt`/`.vtt` files next to the video with the video's name, such as `Video.srt` or `Video.eng.srt`.
+- Text subtitles only: embedded tracks, or `.srt`/`.vtt` files in the same folder as the video.
 - IPv4 only, on purpose: casting to a Chromecast over IPv6 can fail.
 - While a video plays, it and its subtitles are served over plain HTTP to the local network.
 

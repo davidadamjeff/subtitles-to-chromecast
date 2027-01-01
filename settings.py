@@ -15,7 +15,7 @@ folders = ["."]
 # The TV to use: part of its name, or its IP address. "" uses the only one, or asks.
 tv = ""
 
-# Subtitle to suggest: a language code such as "eng" or "swe", or "none". "" suggests the first one.
+# Subtitle to suggest: a language such as "eng", "en" or "English", or "none". "" suggests the first one.
 subtitle = ""
 
 # Size of the subtitles. 1.0 is normal, 1.5 is half as big again.

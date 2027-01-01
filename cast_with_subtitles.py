@@ -35,6 +35,10 @@ LANGUAGES = dict(zip(
     "German,Greek,Greek,Hebrew,Hindi,Croatian,Hungarian,Icelandic,Indonesian,Italian,Japanese,Korean,Latvian,"
     "Lithuanian,Malay,Norwegian,Norwegian,Persian,Polish,Portuguese,Romanian,Romanian,Russian,Slovak,Slovenian,"
     "Spanish,Swedish,Thai,Turkish,Ukrainian,Vietnamese".split(",")))
+LANGUAGES |= {short: LANGUAGES[code] for short, code in zip(
+    "ar bg zh cs da nl en et fi fr de el he hi hr hu is id it ja ko lv lt ms nb no fa pl pt ro ru sk sl es sv th tr uk vi".split(),
+    "ara bul chi cze dan dut eng est fin fre ger gre heb hin hrv hun ice ind ita jpn kor lav lit may nob nor per pol por "
+    "rum rus slo slv spa swe tha tur ukr vie".split())}
 
 
 class Problem(Exception):
@@ -68,6 +72,24 @@ def convert(source, outputs):
         Path(f"{vtt}.part").rename(vtt)
 
 
+def language_name(code):
+    """Return the language's name, so that eng, en and English are the same. Other text is returned as it is."""
+    return LANGUAGES.get(code.lower(), code.capitalize() if code.capitalize() in LANGUAGES.values() else code.lower())
+
+
+def language_in(text):
+    """Return the code of the language that a part of a file name ends or starts with, or None."""
+    words = re.findall(r"[^\W\d_]+", text)
+    name = next((language_name(w) for w in words[-1:] + words[:1] if language_name(w) in LANGUAGES.values()), None)
+    return next((code for code, n in LANGUAGES.items() if n == name), None)
+
+
+def with_language(subs, code):
+    """Return the number of the subtitle in this language, or None. Forced ones, for signs only, come last."""
+    numbers = [i for i, s in enumerate(subs, 1) if language_name(s[0]) == language_name(code)]
+    return min(numbers, key=lambda i: "forced" in subs[i - 1][1].lower(), default=None)
+
+
 def belongs(side, video, videos):
     """Whether a subtitle file is for this video: it has the video's name, perhaps with more after it.
 
@@ -81,10 +103,11 @@ def belongs(side, video, videos):
 
 
 def subtitles(video, broken=None):
-    """Return [(language, label, vtt_path, position)] for embedded tracks and .srt/.vtt files beside the video.
+    """Return [(language, label, vtt_path, position)] for embedded tracks and .srt/.vtt files in its folder.
 
     The position counts every subtitle track, as VLC does, including picture-based ones that can't be used here.
-    Files that can't be read are left out, and their names added to broken.
+    It is 0 for files that are named after none of the videos there, so they may be for something else. Files named
+    after another video are left out, and so are those that can't be read, whose names are added to broken.
     """
     st = video.stat()
     out = CACHE / hashlib.sha1(f"{video}{st.st_size}{st.st_mtime_ns}".encode()).hexdigest()[:16]
@@ -108,21 +131,33 @@ def subtitles(video, broken=None):
         convert(video, todo)
     beside = sorted(video.parent.iterdir())
     videos = [f for f in beside if f.suffix.lower() in VIDEOS]
-    for side in beside:
-        if side.suffix.lower() in SIDE_FILES and belongs(side, video, videos):
-            position += 1
-            tag = side.stem[len(video.stem):].strip(". ") or "und"
-            lang = tag.lower()
-            name = side.name if lang == "und" or lang.isdigit() else f"{LANGUAGES.get(lang, tag)} ({side.suffix} file)"
-            try:
-                st = side.stat()
-                vtt = out / f"{side.name}.{st.st_size}.{st.st_mtime_ns}.vtt"
-                if not vtt.exists():
-                    convert(side, [([], vtt)])
-                found.append((lang, name, vtt, position))
-            except (Problem, OSError):
-                if broken is not None:
-                    broken.append(side.name)
+    sides = [f for f in beside if f.suffix.lower() in SIDE_FILES]
+    own = [f for f in sides if belongs(f, video, videos)]
+    stray = [f for f in sides if not any(belongs(f, v, videos) for v in videos)]
+    for side in own + stray:
+        sure = side in own or len(videos) == 1
+        position += sure
+        tag = side.stem[len(video.stem):] if side in own else side.stem
+        lang = language_in(tag) if sure else None
+        tag = tag.strip(". ")
+        if not lang:
+            lang = tag.lower() if side in own and tag and not tag.isdigit() else "und"
+            name = f"{tag} ({side.suffix} file)" if side in own and tag and not tag.isdigit() else side.name
+        elif language_name(tag.strip("_-()[] ")) == language_name(lang):
+            name = f"{language_name(lang)} ({side.suffix} file)"
+        else:
+            name = f"{language_name(lang)} ({side.name})"
+        if name in [f[1] for f in found]:
+            name = side.name
+        try:
+            st = side.stat()
+            vtt = out / f"{side.name}.{st.st_size}.{st.st_mtime_ns}.vtt"
+            if not vtt.exists():
+                convert(side, [([], vtt)])
+            found.append((lang, name, vtt, position if sure else 0))
+        except (Problem, OSError):
+            if sure and broken is not None:
+                broken.append(side.name)
     return found
 
 
@@ -552,13 +587,13 @@ def first_subtitle(app, video, subs, code, number, language, last):
     Returns None if the user backed out and SEARCH for an online search.
     """
     if code:
-        found = next((i for i, s in enumerate(subs, 1) if s[0].lower() == code.lower()), 0)
+        found = with_language(subs, code) or 0
         if not found and code.lower() != "none":
             raise Problem(f"No '{code}' subtitle. Available: {', '.join(s[0] for s in subs) or 'none'}")
         return found
     options = [("Off", "")] + [(s[1], "") for s in subs] + [(f"Search online for {search_title(video)}", "opens Google in your browser")]
-    default = next((i for i, s in enumerate(subs, 1) if s[0].lower() == language),
-                   1 if subs and language != "none" else 0)
+    default = 0 if language == "none" else next((i for i, s in enumerate(subs, 1) if s[3]), 0)
+    default = language and with_language(subs, language) or default
     default = next((i for i, o in enumerate(options[:-1]) if o[0] == last), default)
     default = next((i for i, s in enumerate(subs, 1) if s[3] == number), default)
     picked = app.menu("Which subtitle?" if subs else "This video has no subtitles", options, default)
@@ -762,7 +797,7 @@ def watch(app, a, tv, state, vlc):
                 active = added or first_subtitle(app, video, subs, a.sub, number, language, last)
             if active is None:
                 continue
-            language = subs[active - 1][0].lower() if active else language
+            language = subs[active - 1][0] if active else language
             if from_vlc:
                 at = app.wait("Asking VLC where you are …", lambda: position_in_vlc(video))
                 if at is None:
@@ -821,7 +856,7 @@ def main():
     p.add_argument("--version", action="version", version=update.VERSION)
     p.add_argument("video", nargs="?", help="part of the file name, or a full path")
     p.add_argument("--tv", help="part of the TV's name, or its IP address")
-    p.add_argument("--sub", help="language code such as eng or swe, or none")
+    p.add_argument("--sub", help="language such as eng, en or English, or none")
     p.add_argument("--sub-number", type=int, help="subtitle by position, 1 = first (used by the VLC extension)")
     p.add_argument("--from-vlc", action="store_true", help="the video was open in VLC (used by the VLC extension)")
     p.add_argument("--start", type=float, help="offer to continue from this many seconds in")
