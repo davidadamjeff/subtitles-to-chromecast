@@ -280,6 +280,11 @@ class Launcher(Case):
                 time.sleep(0.05)
         self.fail(f"The launcher is still running: {self.log()}")
 
+    def assert_tv_stopped(self):
+        # The TV's own "plays" line can come after "TV stopped", since it first fetches the video.
+        log = [line for line in self.log() if not line.startswith("plays")]
+        self.assertEqual(log[-2:], ["TV stopped", "disconnected"], f"The whole log: {self.log()}")
+
     def finish(self):
         self.close()
         if self.process.poll() is None:
@@ -317,7 +322,7 @@ class Launcher(Case):
         self.see("Playing")
         self.close()
         self.ended()
-        self.assertEqual(self.log()[-2:], ["TV stopped", "disconnected"])
+        self.assert_tv_stopped()
 
     def test_closing_the_window_while_starting_stops_the_tv(self):
         self.start("slow")
@@ -325,7 +330,7 @@ class Launcher(Case):
         self.wait_for_log("asked to play")
         self.close()
         self.ended()
-        self.assertEqual(self.log()[-2:], ["TV stopped", "disconnected"])
+        self.assert_tv_stopped()
 
     def test_leaving_while_the_tv_still_reports_an_older_video(self):
         self.start("other")
@@ -333,7 +338,7 @@ class Launcher(Case):
         self.wait_for_log("asked to play")
         self.press("\x03")
         self.ended()
-        self.assertEqual(self.log()[-2:], ["TV stopped", "disconnected"])
+        self.assert_tv_stopped()
 
     def test_losing_contact_does_not_get_in_the_way(self):
         self.start("lost")
