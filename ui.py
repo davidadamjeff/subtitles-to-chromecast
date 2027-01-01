@@ -72,9 +72,12 @@ class App:
         return self
 
     def __exit__(self, *_):
-        sys.stdout.write("\033[?25h\033[?1049l")
-        sys.stdout.flush()
-        termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old)
+        try:
+            sys.stdout.write("\033[?25h\033[?1049l")
+            sys.stdout.flush()
+            termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old)
+        except (OSError, termios.error):
+            pass  # the window is already gone
 
     def draw(self, body, hints, status=""):
         cols, rows = shutil.get_terminal_size()

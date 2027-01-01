@@ -51,7 +51,7 @@ again folds it. ← folds the folder you are in.
 ### Continue where you stopped
 
 The launcher remembers how far you've come in each video, even if the Mac or TV is switched off, and asks next time
-whether to continue or start over. The list is kept only on your Mac, in
+whether to continue or start over. Coming from VLC, you can also continue from where VLC was. The list is kept only on your Mac, in
 `~/Library/Application Support/subtitles-to-chromecast/positions.json`. Delete the file to forget everything.
 
 ### No subtitle?
@@ -96,7 +96,8 @@ download the new one instead.
 No administrator rights, Accessibility or Screen Recording access are needed. Depending on the Mac, macOS may ask:
 
 - **Terminal wants to find devices on your local network:** needed to find the Chromecast and send it the video.
-- **Terminal wants to access your Downloads, Desktop or Documents folder:** only if the videos or this folder are there.
+- **Terminal wants to access your Downloads, Desktop or Documents folder:** only if the videos or this
+  folder are there, or when you search online for a subtitle, to spot the file you download.
 - **Terminal wants to control VLC:** only if you pick Fetch from VLC, to read the position and stop VLC.
 - **Accept incoming network connections:** only if the macOS firewall is on. The Chromecast fetches the video from the Mac.
 

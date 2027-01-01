@@ -94,8 +94,7 @@ def subtitles(video):
             st = side.stat()
             vtt = out / f"{side.name}.{st.st_size}.{st.st_mtime_ns}.vtt"
             lang = side.stem[len(video.stem):].strip(". ") or "und"
-            name = "From file" if lang == "und" else f"From file {lang}" if lang.isdigit() \
-                else f"{LANGUAGES.get(lang, lang)} (file)"
+            name = side.name if lang == "und" or lang.isdigit() else f"{LANGUAGES.get(lang, lang)} ({side.suffix} file)"
             found.append((lang, name, vtt, position))
             if not vtt.exists():
                 convert(side, [([], vtt)])
@@ -452,6 +451,22 @@ def first_subtitle(app, video, subs, a, language, last):
     return SEARCH if picked == len(options) - 1 else picked
 
 
+def choose_start(app, video, given, source):
+    """Ask whether to continue or start over, if there is a place to continue from. Returns seconds, or None for Esc.
+
+    There can be two places: the one given, which comes from source, and the one saved the last time.
+    """
+    seen = history.get(video)
+    places = [(given, source)] if given else []
+    if seen and not (given and abs(given - seen["position"]) < 30):
+        places.append((seen["position"], "where you stopped last time"))
+    if not places:
+        return 0
+    rows = [(f"Continue from {ui.clock(at)}", detail if len(places) > 1 else "") for at, detail in places]
+    picked = app.menu("You've already started this video", rows + [("Start over", "")])
+    return None if picked is None else [at for at, _ in places][picked] if picked < len(places) else 0
+
+
 def play(app, cast, base, video, subs, active, start, seconds, back):
     """Play one video until it ends or the user goes back. Returns None if it ended, otherwise the position.
 
@@ -519,6 +534,17 @@ def play(app, cast, base, video, subs, active, start, seconds, back):
     return None
 
 
+def on_stop(action):
+    """Set what happens on Ctrl+C and when the window is closed."""
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, action)
+
+
+def leave(*_):
+    on_stop(signal.SIG_IGN)
+    raise KeyboardInterrupt
+
+
 def run(app, a):
     only = one_video(a.video)
     if not only:
@@ -544,22 +570,21 @@ def watch(app, a, tv, only, state, vlc):
     cast, files, server = None, {}, serve_on(my_ip)
     server.files = files
     base = f"http://{my_ip}:{server.server_address[1]}"
-    language, rounds = None, 0
+    language, rounds, resume = None, 0, None
     try:
         while True:
             picked = (only, False) if only else choose_video(app, a, state, vlc)
             if not picked:
                 return False
             video, from_vlc = picked
-            seen = history.get(video)
-            if seen and a.start is None and not from_vlc:
-                at = ui.clock(seen["position"])
-                again = app.menu(f"You stopped at {at}", [(f"Continue from {at}", ""), ("Start over", "")])
-                if again is None:
+            start = resume
+            if start is None and not from_vlc:
+                start = choose_start(app, video, a.start, "where VLC was" if a.sub_number else "given with --start")
+                if start is None:
                     if only:
                         return False
                     continue
-                a.start = 0 if again else seen["position"]
+            seen = history.get(video)
             last = seen["subtitle"] if seen else None
             subs = app.wait("Preparing subtitles …", lambda: subtitles(video))
             active = first_subtitle(app, video, subs, a, language, last)
@@ -570,18 +595,18 @@ def watch(app, a, tv, only, state, vlc):
                 added = next((i for i, s in enumerate(subs, 1) if s[2] not in known), 0)
                 active = added or first_subtitle(app, video, subs, a, language, last)
             if active is None:
-                a.start = None
                 if only:
                     return False
                 continue
             language = subs[active - 1][0] if active else language
             if from_vlc:
-                a.start = app.wait("Asking VLC where you are …", lambda: take_over_from_vlc(video))
-                if a.start is None:
-                    a.start = 0
-                    app.notice("VLC didn't say how far you've come, so the video starts from the beginning. Allow Terminal "
-                               "to control VLC in System Settings > Privacy & Security > Automation.", ok=False,
-                               then="start the video")
+                at = app.wait("Asking VLC where you are …", lambda: take_over_from_vlc(video))
+                if at is None:
+                    app.notice("VLC didn't say how far you've come. Allow Terminal to control VLC in System Settings > "
+                               "Privacy & Security > Automation.", ok=False, then="continue")
+                start = choose_start(app, video, at, "where VLC was")
+                if start is None:
+                    continue
             rounds += 1
             files[f"/{rounds}/video.mp4"] = (video, "video/mp4")
             for i, s in enumerate(subs, 1):
@@ -589,17 +614,20 @@ def watch(app, a, tv, only, state, vlc):
             if not cast:
                 cast = pychromecast.get_chromecast_from_host((ip, port, None, None, tv_name))
                 app.wait(f"Connecting to {tv_name} …", lambda: cast.wait(timeout=15))
-            position = play(app, cast, f"{base}/{rounds}", video, subs, active, a.start or 0, a.seconds,
+            position = play(app, cast, f"{base}/{rounds}", video, subs, active, start, a.seconds,
                             "stop, back to subtitles" if only else "stop, back to videos")
             if a.seconds or (position is None and only):
                 return True
-            a.start = position if only else None
+            resume, a.start = position if only else None, None
             a.sub = a.sub_number = None
             if position is None and not from_vlc:
                 # Ended by itself: move on to the next one in the same folder.
                 rest = [v for v in find_videos(a.video) if v.parent == video.parent]
                 state.at = next(iter(rest[rest.index(video) + 1:] if video in rest else []), video)
     finally:
+        # Closing the window both ends the input and sends signals. None of them may interrupt stopping the TV.
+        before = signal.getsignal(signal.SIGINT)
+        on_stop(signal.SIG_IGN)
         if cast:
             # Leave the TV alone if something else has been started on it since.
             playing = cast.media_controller.status.content_id
@@ -608,6 +636,7 @@ def watch(app, a, tv, only, state, vlc):
                 time.sleep(1)
             cast.disconnect()
         server.shutdown()
+        on_stop(before)
 
 
 def main():
@@ -617,16 +646,12 @@ def main():
     p.add_argument("--tv", help="part of the TV's name, or its IP address")
     p.add_argument("--sub", help="language code such as eng or swe, or none")
     p.add_argument("--sub-number", type=int, help="subtitle by position, 1 = first (used by the VLC extension)")
-    p.add_argument("--start", type=float, help="start position in seconds")
+    p.add_argument("--start", type=float, help="offer to continue from this many seconds in")
     p.add_argument("--seconds", type=float, help="stop after this many seconds (for testing)")
     a = p.parse_args()
 
-    def leave(*_):
-        raise KeyboardInterrupt
-
     failed = None
-    signal.signal(signal.SIGTERM, leave)
-    signal.signal(signal.SIGHUP, leave)
+    on_stop(leave)
     try:
         if not (FFMPEG and FFPROBE):
             raise Problem("ffmpeg is missing. Install it with: brew install ffmpeg")
