@@ -15,7 +15,7 @@ fail() { print -r -- "  ${red}✗${off} $1 ${dim}$2${off}" }
 
 print -r -- ""
 print -r -- "  ${bold}Subtitles to Chromecast${off}"
-print -r -- "  ${dim}Play local films on a Chromecast, with their subtitles${off}"
+print -r -- "  ${dim}Play local videos on a Chromecast, with their subtitles${off}"
 print -r -- ""
 
 missing=()
@@ -47,5 +47,5 @@ if (( $#missing )); then
 fi
 print -r -- "  ${bold}Ready${off}"
 print -r -- "  ${blue}❯${off} Double-click ${bold}Cast with subtitles.command${off} ${dim}in ${here/#$HOME/~}${off}"
-[[ -n "$vlc" ]] && print -r -- "  ${blue}❯${off} Or restart VLC, open a film, then ${bold}VLC > Extensions > Cast with subtitles${off}"
+[[ -n "$vlc" ]] && print -r -- "  ${blue}❯${off} Or restart VLC, open a video, then ${bold}VLC > Extensions > Cast with subtitles${off}"
 print -r -- ""

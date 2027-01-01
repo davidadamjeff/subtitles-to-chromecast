@@ -105,47 +105,44 @@ class App:
         k = self.keys.pop(0) if self.keys else ""
         return KEYS.get(k, k.lower())
 
-    def menu(self, question, options, selected=0, back=None, exit_row=True):
+    def menu(self, question, options, selected=0, back="back", zero=False, update=True):
         """Let the user pick one of [(label, detail)]. Returns its index, or None for Esc.
 
-        Esc goes back one step, and does nothing unless back says where to. Q and the Exit row raise Quit.
+        Esc goes back one step; on the first screen, where back is None, it does nothing. Q raises Quit.
 
-        Rows are numbered from 1, and Exit is 0. Typing a number picks that row: at once if no longer number
-        could be meant, otherwise after a short pause.
+        Rows are numbered from 1, or from 0 with zero, which sets the first row apart. Typing a number picks that
+        row: at once if no longer number could be meant, otherwise after a short pause.
         """
-        leave = len(options) if exit_row else None
-        options = options + [("Exit", "")] if exit_row else options
-        last, typed = len(options) - (leave is not None), ""
+        first = 0 if zero else 1
+        last, typed = len(options) - 1 + first, ""
         digits = len(str(last))
+        update = update and self.update
+        hints = [("↑/↓", "choose"), (f"{first}-9", "pick"), ("enter", "confirm"), *([("esc", back)] if back else []),
+                 *([("u", "update")] if update else []), ("q", "exit")]
         while True:
             cols, rows = shutil.get_terminal_size()
             room = min(cols, 100) - 8 - digits
-            show = max(3, min(len(options), rows - 16))
+            show = max(3, min(len(options), rows - 15))
             top = min(max(selected - show // 2, 0), len(options) - show) if len(options) > show else 0
             labels = min(max(width(o[0]) for o in options), room - 12)
             body = [f"  {bold(question)}", ""]
             for i, (label, detail) in list(enumerate(options))[top:top + show]:
-                if i == leave:
-                    body.append("")
                 text = fit(label, labels)
                 text += " " * (labels - width(text) + 3)
-                number = f"{0 if i == leave else i + 1}.".rjust(digits + 1)
+                number = f"{i + first}.".rjust(digits + 1)
                 body.append(f"  {accent(f'❯ {number} {text}') if i == selected else f'  {dim(number)} {text}'}"
                             f"{dim(fit(detail, max(room - labels - 3, 1)))}")
-            more = f"{selected + 1}/{len(options)}" if len(options) > show else ""
-            self.draw(body, [("↑/↓", "choose"), ("0-9" if exit_row else "1-9", "pick"), ("enter", "confirm"),
-                             *([("esc", back)] if back else []),
-                             *([("u", "update")] if self.update and exit_row else []), ("q", "exit")], more)
+                if zero and i == 0:
+                    body.append("")
+            self.draw(body, hints, f"{selected + first}/{last}" if len(options) > show else "")
             k = self.key(0.8 if typed else 1)
             if k is None and typed:
                 return selected
             if k and k in "0123456789":
-                if k == "0" and not typed and exit_row:
-                    raise Quit
                 number = int(typed + k)
-                if 1 <= number <= last:
-                    typed, selected = typed + k, number - 1
-                    if number * 10 > last:
+                if first <= number <= last:
+                    typed, selected = typed + k, number - first
+                    if number == 0 or number * 10 > last:
                         return selected
                 continue
             typed = ""
@@ -154,14 +151,12 @@ class App:
             elif k in ("down", "j"):
                 selected = (selected + 1) % len(options)
             elif k in ("enter", "right"):
-                if selected == leave:
-                    raise Quit
                 return selected
             elif k in ("esc", "left") and back:
                 return None
             elif k == "q":
                 raise Quit
-            elif k == "u" and self.update and exit_row:
+            elif k == "u" and update:
                 self.update(self)
 
     def waiting(self, frame, message, details=(), back=None):
@@ -192,16 +187,17 @@ class App:
         return box["result"]
 
     def notice(self, message, ok=True, then="back"):
-        """Show a message until the user presses a key."""
+        """Show a message until the user presses a key, and return that key."""
         room = min(shutil.get_terminal_size().columns, 100) - 6
         self.keys = []
         while True:
             self.draw([f"  {good('✓') if ok else bad('✗')} {line}" if i == 0 else f"    {line}"
-                       for i, line in enumerate(textwrap.wrap(str(message), room))], [("any key", then)])
-            if self.key(1):
-                return
+                       for i, line in enumerate(textwrap.wrap(str(message), room))], [("any key", then), *([("q", "exit")] if then == "search again" else [])])
+            key = self.key(1)
+            if key:
+                return key
 
-    def player(self, film, state, position, duration, subtitle, back):
+    def player(self, video, state, position, duration, subtitle, back):
         cols = min(shutil.get_terminal_size().columns, 100)
         times = f"{clock(position)} / {clock(duration)}"
         bar = max(cols - 4, 10)
@@ -211,10 +207,10 @@ class App:
         left = f"  {icon} {state.capitalize()}   {dim('Subtitle')} {subtitle}"
         ends = time.strftime("ends %H:%M", time.localtime(time.time() + duration - position)) \
             if duration and state == "playing" else ""
-        self.draw([f"  {bold(fit(film, cols - 4))}", "", f"  {line}",
+        self.draw([f"  {bold(fit(video, cols - 4))}", "", f"  {line}",
                    f"  {times}{dim(ends.rjust(max(bar - len(times), 0)))}", "", left],
                   [("space", "pause" if state != "paused" else "play"), ("←/→", "30 s"), ("s", "subtitle"),
-                   *([("esc", back)] if back else []), ("q", "exit")])
+                   ("esc", back), ("q", "exit")])
 
 
 def close_window():

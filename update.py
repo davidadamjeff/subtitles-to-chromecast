@@ -2,7 +2,7 @@
 import os, re, shutil, subprocess
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "v1.1"
 REPO = "github.com/davidadamjeff/subtitles-to-chromecast"
 FOLDER = Path(__file__).resolve().parent
 LAUNCHER = FOLDER / "Cast with subtitles.command"
@@ -39,7 +39,7 @@ def check():
         return None
     remote = git("show", "FETCH_HEAD:update.py", error="Couldn't read the new version.")
     found = re.search(r'^VERSION = "([^"]+)"', remote, re.M)
-    return found[1] if found else "unknown"
+    return found[1] if found else "A new version"
 
 
 def install():
@@ -58,8 +58,8 @@ def offer(app):
         if not new:
             app.notice(f"You have the latest version, {VERSION}.")
             return
-        title = f"Version {new} is available" if new != VERSION else "There are new changes"
-        if app.menu(title, [("Update and restart", f"you have {VERSION}"), ("Not now", "")], 0, "back", False) != 0:
+        title = f"{new} is available" if new != VERSION else "There are new changes"
+        if app.menu(title, [("Update and restart", f"you have {VERSION}"), ("Not now", "")], 0, update=False) != 0:
             return
         app.wait("Updating …", install)
     except Failed as e:

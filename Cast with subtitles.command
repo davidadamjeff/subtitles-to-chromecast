@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Double-click: pick a TV, a film and a subtitle. Keep this window open while watching.
+# Double-click: pick a TV, a video and a subtitle. Keep this window open while watching.
 cd "${0:A:h}" || exit 1
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 if ! command -v uv >/dev/null; then

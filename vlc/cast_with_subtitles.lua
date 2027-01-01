@@ -1,5 +1,5 @@
 -- Installed by install.sh, which fills in the launcher path below.
--- Hands the film open in VLC to "Cast with subtitles.command", which plays it on a Chromecast with subtitles.
+-- Hands the video open in VLC to "Cast with subtitles.command", which plays it on a Chromecast with subtitles.
 local LAUNCHER = "@LAUNCHER@"
 local dialog = nil
 
@@ -8,7 +8,7 @@ function descriptor()
     title = "Cast with subtitles",
     version = "1.0",
     shortdesc = "Cast with subtitles",
-    description = "Play the open film on a Chromecast, with its subtitles, from the current position.",
+    description = "Play the open video on a Chromecast, with its subtitles, from the current position.",
     capabilities = {}
   }
 end
@@ -33,11 +33,11 @@ end
 
 local function cast()
   local item, input = vlc.input.item(), vlc.object.input()
-  if not item or not input then return "Open a film in VLC first." end
+  if not item or not input then return "Open a video in VLC first." end
   local path = vlc.strings.make_path(item:uri())
-  if not path or not exists(path) then return "Only films stored on this Mac can be cast." end
+  if not path or not exists(path) then return "Only videos stored on this Mac can be cast." end
   local ext = (path:match("%.([^./]+)$") or ""):lower()
-  if ext ~= "mp4" and ext ~= "m4v" then return "Only .mp4 and .m4v films can be cast." end
+  if ext ~= "mp4" and ext ~= "m4v" then return "Only .mp4 and .m4v videos can be cast." end
   if not exists(LAUNCHER) then return "The launcher is missing: " .. LAUNCHER end
 
   local args = { quote(LAUNCHER), quote(path) }
@@ -46,7 +46,7 @@ local function cast()
     args[#args + 1] = "--start"
     args[#args + 1] = string.format("%d", seconds)
   end
-  -- The list starts with "Disable" (-1); the rest follows the film's own track order.
+  -- The list starts with "Disable" (-1); the rest follows the video's own track order.
   local current, number = vlc.var.get(input, "spu-es"), 0
   for _, id in ipairs((vlc.var.get_list(input, "spu-es")) or {}) do
     if id ~= -1 then

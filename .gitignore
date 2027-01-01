@@ -1,4 +1,4 @@
-# Only the code belongs here: never films or subtitles.
+# Only the code belongs here: never videos or subtitles.
 *
 !.gitignore
 !README.md
