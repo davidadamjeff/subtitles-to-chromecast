@@ -1,0 +1,215 @@
+"""A small full-screen terminal interface: header with logo, arrow-key menus, spinner and player view."""
+import os, re, select, shutil, subprocess, sys, termios, textwrap, threading, time, tty, unicodedata
+
+TRUECOLOR = os.environ.get("COLORTERM") in ("truecolor", "24bit")
+GRADIENT = [(66, 133, 244), (124, 92, 240), (217, 70, 160), (245, 130, 60)]
+LOGO = ["▄▄▄▄▄▄▄▄▄▄▄▄▄▄",
+        "█            █",
+        "█  ▄▄▄▄  ▄▄  █",
+        "█  ▄▄  ▄▄▄▄  █",
+        "▀▀▀▀▀▀██▀▀▀▀▀▀"]
+KEYS = {"\033[A": "up", "\033[B": "down", "\033[C": "right", "\033[D": "left", "\033OA": "up", "\033OB": "down",
+        "\033OC": "right", "\033OD": "left", "\r": "enter", "\n": "enter", "\033": "esc", " ": "space"}
+
+
+def paint(text, code):
+    return text if "NO_COLOR" in os.environ else f"\033[{code}m{text}\033[0m"
+
+
+def dim(t): return paint(t, "90")
+def bold(t): return paint(t, "1")
+def accent(t): return paint(t, "1;94")
+def good(t): return paint(t, "32")
+def bad(t): return paint(t, "1;31")
+
+
+def gradient(text, width=None, offset=0):
+    """Colour text from left to right; width is the length the whole gradient spans."""
+    span, out = max((width or len(text)) - 1, 1), []
+    for i, ch in enumerate(text):
+        pos = min((i + offset) / span, 1) * (len(GRADIENT) - 1)
+        a, b = GRADIENT[int(pos)], GRADIENT[min(int(pos) + 1, len(GRADIENT) - 1)]
+        r, g, bl = (round(x + (y - x) * (pos % 1)) for x, y in zip(a, b))
+        code = f"38;2;{r};{g};{bl}" if TRUECOLOR else \
+            f"38;5;{16 + 36 * round(r / 51) + 6 * round(g / 51) + round(bl / 51)}"
+        out.append(ch if ch == " " else paint(ch, code))
+    return "".join(out)
+
+
+def cells(ch):
+    return 0 if unicodedata.combining(ch) else 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+
+
+def width(text):
+    return sum(map(cells, re.sub(r"\033\[[0-9;]*m", "", text)))
+
+
+def fit(text, limit):
+    """Shorten plain text to the given number of columns."""
+    if width(text) <= limit:
+        return text
+    out = ""
+    for ch in text:
+        if width(out) + cells(ch) > limit - 1:
+            break
+        out += ch
+    return out + "…"
+
+
+class App:
+    def __init__(self, title):
+        self.title, self.info, self.keys = title, [], []
+        self.fd, self.old = sys.stdin.fileno(), None
+
+    def __enter__(self):
+        self.old = termios.tcgetattr(self.fd)
+        tty.setcbreak(self.fd)
+        sys.stdout.write(f"\033[?1049h\033[?25l\033]0;{self.title}\007")
+        return self
+
+    def __exit__(self, *_):
+        sys.stdout.write("\033[?25h\033[?1049l")
+        sys.stdout.flush()
+        termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old)
+
+    def draw(self, body, hints, status=""):
+        cols, rows = shutil.get_terminal_size()
+        cols = min(cols, 100)
+        side = [bold(fit(self.title, cols - 20))] + [dim(fit(line, cols - 20)) for line in self.info]
+        lines = [""]
+        for i, row in enumerate(LOGO):
+            lines.append(f"  {gradient(row)}   {side[i] if i < len(side) else ''}" if cols >= 50
+                         else f"  {side[i] if i < len(side) else ''}")
+        rule = dim("─" * cols)
+        foot = "  " + dim(" · ").join(f"{accent(k)} {dim(what)}" for k, what in hints)
+        gap = cols - width(foot) - width(status) - 1
+        if status and gap > 0:
+            foot += " " * gap + dim(status)
+        lines += ["", rule, "", *body, "", rule, foot]
+        sys.stdout.write("\033[H" + "\033[K\n".join(lines[:rows]) + "\033[K\033[J")
+        sys.stdout.flush()
+
+    def key(self, timeout):
+        """Return the next key's name, or None if none was pressed in time."""
+        if not self.keys:
+            if not select.select([self.fd], [], [], timeout)[0]:
+                return None
+            data = os.read(self.fd, 64)
+            if not data:
+                raise KeyboardInterrupt
+            self.keys = re.findall(r"\033[\[O][0-9;]*[A-Za-z~]|.", data.decode(errors="ignore"), re.S)
+        k = self.keys.pop(0) if self.keys else ""
+        return KEYS.get(k, k.lower())
+
+    def menu(self, question, options, selected=0, back="exit"):
+        """Let the user pick one of [(label, detail)]. Returns its index, or None for Esc, Q or Exit."""
+        leave = len(options) if back == "exit" else None
+        options = options + [("Exit", "")] if back == "exit" else options
+        while True:
+            cols, rows = shutil.get_terminal_size()
+            room = min(cols, 100) - 6
+            show = max(3, min(len(options), rows - 16))
+            top = min(max(selected - show // 2, 0), len(options) - show) if len(options) > show else 0
+            labels = min(max(width(o[0]) for o in options), room - 12)
+            body = [f"  {bold(question)}", ""]
+            for i, (label, detail) in list(enumerate(options))[top:top + show]:
+                if i == leave:
+                    body.append("")
+                text = fit(label, labels)
+                text += " " * (labels - width(text) + 3)
+                body.append(f"  {accent('❯ ' + text) if i == selected else '  ' + text}"
+                            f"{dim(fit(detail, max(room - labels - 3, 1)))}")
+            more = f"{selected + 1}/{len(options)}" if len(options) > show else ""
+            self.draw(body, [("↑/↓", "choose"), ("enter", "confirm"), ("esc", back)], more)
+            k = self.key(1)
+            if k in ("up", "k"):
+                selected = (selected - 1) % len(options)
+            elif k in ("down", "j"):
+                selected = (selected + 1) % len(options)
+            elif k in ("enter", "right"):
+                return None if selected == leave else selected
+            elif k in ("esc", "q", "left"):
+                return None
+
+    def waiting(self, frame, message, details=(), back=None):
+        """Draw one frame of a spinner with a message."""
+        room = min(shutil.get_terminal_size().columns, 100) - 6
+        self.draw([f"  {accent('⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[frame % 10])} {fit(message, room)}"] +
+                  [f"    {dim(fit(d, room))}" for d in details], [("esc", back)] if back else [("ctrl+c", "quit")])
+
+    def wait(self, message, work):
+        """Show a spinner while work() runs in the background, then return its result."""
+        box = {}
+
+        def run():
+            try:
+                box["result"] = work()
+            except BaseException as e:
+                box["error"] = e
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        frame = 0
+        while thread.is_alive():
+            self.waiting(frame, message)
+            frame += 1
+            thread.join(0.08)
+        if "error" in box:
+            raise box["error"]
+        return box["result"]
+
+    def problem(self, message):
+        """Show an error until the user presses a key."""
+        room = min(shutil.get_terminal_size().columns, 100) - 6
+        self.keys = []
+        while True:
+            self.draw([f"  {bad('✗')} {line}" if i == 0 else f"    {line}"
+                       for i, line in enumerate(textwrap.wrap(str(message), room))], [("any key", "close")])
+            if self.key(1):
+                return
+
+    def player(self, film, state, position, duration, subtitle):
+        cols = min(shutil.get_terminal_size().columns, 100)
+        times = f"{clock(position)} / {clock(duration)}"
+        bar = max(cols - 4, 10)
+        done = round(bar * min(position / duration, 1)) if duration else 0
+        line = gradient("━" * done, bar) + dim("─" * (bar - done))
+        icon = {"playing": good("▶"), "paused": paint("❚❚", "33")}.get(state, accent("◌"))
+        left = f"  {icon} {state.capitalize()}   {dim('Subtitle')} {subtitle}"
+        ends = time.strftime("ends %H:%M", time.localtime(time.time() + duration - position)) \
+            if duration and state == "playing" else ""
+        self.draw([f"  {bold(fit(film, cols - 4))}", "", f"  {line}",
+                   f"  {times}{dim(ends.rjust(max(bar - len(times), 0)))}", "", left],
+                  [("space", "pause" if state != "paused" else "play"), ("←/→", "30 s"), ("s", "subtitle"),
+                   ("q", "stop")])
+
+
+def close_window():
+    """Close this Terminal window once its shell has ended.
+
+    A double-clicked .command ends its shell, which leaves a dead window behind. If the launcher was typed
+    into a shell instead, that shell lives on and the window is left alone.
+    """
+    if os.environ.get("TERM_PROGRAM") != "Apple_Terminal":
+        return
+    script = f'''repeat 20 times
+        delay 0.25
+        tell application "Terminal"
+            repeat with w in windows
+                try
+                    if (count tabs of w) is 1 and tty of tab 1 of w is "{os.ttyname(0)}" ¬
+                        and (count processes of tab 1 of w) is 0 then
+                        close w saving no
+                        return
+                    end if
+                end try
+            end repeat
+        end tell
+    end repeat'''
+    subprocess.Popen(["/usr/bin/osascript", "-e", script], start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def clock(seconds):
+    s = int(seconds or 0)
+    return f"{s // 3600}:{s // 60 % 60:02}:{s % 60:02}"

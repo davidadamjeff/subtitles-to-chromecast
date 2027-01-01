@@ -3,24 +3,69 @@
 # dependencies = ["pychromecast>=14,<15"]
 # ///
 """Cast local films to a Chromecast, with their subtitles as WebVTT (no re-encoding)."""
-import argparse, hashlib, json, os, re, select, socket, subprocess, sys, termios, threading, time, tty
+import argparse, hashlib, json, re, shutil, signal, socket, subprocess, sys, threading, time, zipfile
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import quote_plus
 
 import pychromecast
 import zeroconf
 from pychromecast.discovery import CastBrowser, SimpleCastListener
 
+sys.dont_write_bytecode = True
+import ui
+
 FOLDER = Path(__file__).resolve().parent
 CACHE = Path.home() / "Library/Caches/subtitles-to-chromecast"
 LAST_TV = CACHE / "last-tv.txt"
-FFMPEG, FFPROBE = "/opt/homebrew/bin/ffmpeg", "/opt/homebrew/bin/ffprobe"
+FFMPEG, FFPROBE = shutil.which("ffmpeg"), shutil.which("ffprobe")
+FILMS, SIDE_FILES = (".mp4", ".m4v"), (".srt", ".vtt")
+SEARCH = -1
 STYLE = {"backgroundColor": "#00000000", "foregroundColor": "#FFFFFFFF", "edgeType": "OUTLINE",
          "edgeColor": "#000000FF", "fontScale": 1.0}
+LANGUAGES = dict(zip(
+    "ara bul chi zho cze ces dan dut nld eng est fin fre fra ger deu gre ell heb hin hrv hun ice ind ita jpn kor lav "
+    "lit may nob nor per pol por rum ron rus slo slv spa swe tha tur ukr vie".split(),
+    "Arabic,Bulgarian,Chinese,Chinese,Czech,Czech,Danish,Dutch,Dutch,English,Estonian,Finnish,French,French,German,"
+    "German,Greek,Greek,Hebrew,Hindi,Croatian,Hungarian,Icelandic,Indonesian,Italian,Japanese,Korean,Latvian,"
+    "Lithuanian,Malay,Norwegian,Norwegian,Persian,Polish,Portuguese,Romanian,Romanian,Russian,Slovak,Slovenian,"
+    "Spanish,Swedish,Thai,Turkish,Ukrainian,Vietnamese".split(",")))
+
+
+class Problem(Exception):
+    """Something the user needs to know about; shown without a traceback."""
+
+
+def read_text(path):
+    """Read a subtitle file as text. Many older .srt files are Windows-1252 rather than UTF-8."""
+    data = path.read_bytes()
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", errors="replace")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
+
+def convert(source, outputs):
+    """Turn a film's text tracks or a subtitle file into WebVTT files, given [(ffmpeg mapping, vtt_path)]."""
+    side = source.suffix.lower() in SIDE_FILES
+    cmd = [FFMPEG, "-v", "error", "-y", *(["-f", source.suffix[1:].lower().replace("vtt", "webvtt"), "-i", "pipe:0"]
+                                          if side else ["-nostdin", "-i", str(source)])]
+    for mapping, vtt in outputs:
+        cmd += [*mapping, "-c:s", "webvtt", "-f", "webvtt", f"{vtt}.part"]
+    if subprocess.run(cmd, input=read_text(source).encode() if side else b"", capture_output=True).returncode:
+        raise Problem(f"Couldn't read the subtitles in {source.name}.")
+    for _, vtt in outputs:
+        Path(f"{vtt}.part").rename(vtt)
 
 
 def subtitles(film):
-    """Return [(language, label, vtt_path)] for embedded tracks and .srt/.vtt files beside the film."""
+    """Return [(language, label, vtt_path, position)] for embedded tracks and .srt/.vtt files beside the film.
+
+    The position counts every subtitle track, as VLC does, including picture-based ones that can't be used here.
+    """
     st = film.stat()
     out = CACHE / hashlib.sha1(f"{film}{st.st_size}{st.st_mtime_ns}".encode()).hexdigest()[:16]
     out.mkdir(parents=True, exist_ok=True)
@@ -28,34 +73,35 @@ def subtitles(film):
         [FFPROBE, "-v", "error", "-select_streams", "s", "-show_streams", "-of", "json", str(film)],
         capture_output=True, text=True, check=True).stdout)
     found, todo, seen = [], [], {}
-    for s in info.get("streams", []):
+    position = 0
+    for position, s in enumerate(info.get("streams", []), 1):
         if s.get("codec_name") not in ("mov_text", "subrip", "ass", "ssa", "webvtt"):
             continue
         lang = s.get("tags", {}).get("language", "und")
         seen[lang] = seen.get(lang, 0) + 1
         vtt = out / f"{s['index']}.vtt"
-        found.append((lang, lang if seen[lang] == 1 else f"{lang} {seen[lang]}", vtt))
+        name = LANGUAGES.get(lang, "Unknown language" if lang == "und" else lang)
+        found.append((lang, name if seen[lang] == 1 else f"{name} {seen[lang]}", vtt, position))
         if not vtt.exists():
             todo.append((["-map", f"0:{s['index']}"], vtt))
-    jobs = [(film, todo)] if todo else []
+    if todo:
+        convert(film, todo)
     for side in sorted(film.parent.iterdir()):
-        if side.suffix.lower() in (".srt", ".vtt") and side.name.startswith(film.stem):
-            vtt = out / f"{side.name}.vtt"
+        if side.suffix.lower() in SIDE_FILES and side.name.startswith(film.stem):
+            position += 1
+            st = side.stat()
+            vtt = out / f"{side.name}.{st.st_size}.{st.st_mtime_ns}.vtt"
             lang = side.stem[len(film.stem):].strip(". ") or "und"
-            found.append((lang, "from .srt file" if lang == "und" else f"{lang} (file)", vtt))
-            jobs.append((side, [([], vtt)]))
-    for source, outputs in jobs:
-        cmd = [FFMPEG, "-v", "error", "-y", "-i", str(source)]
-        for mapping, vtt in outputs:
-            cmd += [*mapping, "-c:s", "webvtt", "-f", "webvtt", f"{vtt}.part"]
-        subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL)
-        for _, vtt in outputs:
-            Path(f"{vtt}.part").rename(vtt)
+            name = "From file" if lang == "und" else f"From file {lang}" if lang.isdigit() \
+                else f"{LANGUAGES.get(lang, lang)} (file)"
+            found.append((lang, name, vtt, position))
+            if not vtt.exists():
+                convert(side, [([], vtt)])
     return found
 
 
-def serve(files, my_ip):
-    """Serve only the given {url_path: (file, content_type)}, with Range and CORS."""
+def serve_on(my_ip):
+    """Serve only the files in server.files, {url_path: (file, content_type)}, with Range and CORS."""
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -76,12 +122,12 @@ def serve(files, my_ip):
             self.do_GET()
 
         def do_GET(self):
-            if self.path not in files:
+            if self.path not in self.server.files:
                 self.send_response(404)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            path, ctype = files[self.path]
+            path, ctype = self.server.files[self.path]
             size = path.stat().st_size
             start, end, code = 0, size - 1, 200
             m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
@@ -123,15 +169,6 @@ def serve(files, my_ip):
     return server
 
 
-def choose(prompt, options, default):
-    for i, o in enumerate(options, 1):
-        print(f"  {i:2}  {o}")
-    while True:
-        a = input(f"{prompt} [{default}]: ").strip() or str(default)
-        if a.isdigit() and 1 <= int(a) <= len(options):
-            return int(a) - 1
-
-
 def find_tvs(seconds=3):
     """Return the cast devices with a screen on this network, as [(name, model, ip, port, id)].
 
@@ -157,37 +194,248 @@ def find_tvs(seconds=3):
     return tvs
 
 
-def choose_tv(wanted):
+def choose_tv(app, wanted):
     """Pick a TV by name or address if given, the only one if there is one, otherwise ask."""
-    print("Looking for Chromecasts …")
-    tvs = find_tvs()
+    tvs = app.wait("Looking for Chromecasts …", find_tvs)
     if wanted:
         named = [t for t in tvs if wanted.lower() in t[0].lower()]
         if not named:
             try:
                 return wanted, "Chromecast", socket.gethostbyname(wanted), 8009, None
             except OSError:
-                sys.exit(f"No TV called '{wanted}'. Found: {', '.join(t[0] for t in tvs) or 'none'}")
+                raise Problem(f"No TV called '{wanted}'. Found: {', '.join(t[0] for t in tvs) or 'none'}")
         tvs = named
     if not tvs:
-        sys.exit("No Chromecast with a screen found on this network. Try --tv with its IP address.")
+        raise Problem("No Chromecast with a screen found on this network. Try --tv with its IP address.")
     if len(tvs) == 1:
         return tvs[0]
     last = LAST_TV.read_text().strip() if LAST_TV.exists() else ""
-    default = next((i for i, t in enumerate(tvs, 1) if t[4] == last), 1)
-    tv = tvs[choose("Play on", [f"{t[0]} ({t[1]})" for t in tvs], default)]
+    default = next((i for i, t in enumerate(tvs) if t[4] == last), 0)
+    picked = app.menu("Where do you want to watch?", [(t[0], t[1]) for t in tvs], default)
+    if picked is None:
+        return None
     CACHE.mkdir(parents=True, exist_ok=True)
-    LAST_TV.write_text(tv[4])
-    return tv
+    LAST_TV.write_text(tvs[picked][4])
+    return tvs[picked]
 
 
-def clock(s):
-    s = int(s or 0)
-    return f"{s // 3600}:{s // 60 % 60:02}:{s % 60:02}"
+def length(film):
+    """Return the film's length as text, or nothing if it can't be read."""
+    out = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(film)],
+                         capture_output=True, text=True).stdout.strip()
+    try:
+        minutes = round(float(out) / 60)
+    except ValueError:
+        return ""
+    return f"{minutes // 60} h {minutes % 60:02} min" if minutes >= 60 else f"{minutes} min"
+
+
+def find_films(text):
+    """Return the films to choose from: one file, or those in this folder whose names contain text."""
+    if text and Path(text).is_file():
+        film = Path(text).resolve()
+        if film.suffix.lower() not in FILMS:
+            raise Problem(f"Only .mp4 and .m4v films can be cast, not {film.name}.")
+        return [film]
+    films = sorted(f for f in FOLDER.iterdir() if f.suffix.lower() in FILMS and (text or "").lower() in f.name.lower())
+    if not films:
+        raise Problem(f"No film matching '{text}' in {FOLDER}." if text else f"Put .mp4 or .m4v films in {FOLDER} first.")
+    return films
+
+
+def search_title(film):
+    """Turn a file name into something to search for: 'The.Film.2019.1080p.WEB-DL' becomes 'The Film 2019'."""
+    name = re.sub(r"[._]+", " ", film.stem)
+    short = re.split(r"(?i)[\[({ ]+(?:\d{3,4}p|4k|uhd|web|web-?dl|web-?rip|blu-?ray|b[dr]rip|dvdrip|hdtv|[xh] ?26[45]|hevc)\b",
+                     name)[0]
+    return short.strip(" -") or name
+
+
+def downloads(film, since):
+    """Return subtitle files that appeared after the given time, newest first, as [(name, path, name in zip)]."""
+    found = []
+    for folder in {film.parent, Path.home() / "Downloads"}:
+        try:
+            entries = [e for e in folder.iterdir() if e.stat().st_ctime > since]
+            # Safari unpacks archives into a folder of their own.
+            entries += [f for e in entries if e.is_dir() for f in e.iterdir()]
+        except OSError:
+            continue
+        for e in entries:
+            if e.suffix.lower() in SIDE_FILES:
+                found.append((e.stat().st_ctime, e.name, e, None))
+            elif e.suffix.lower() == ".zip":
+                try:
+                    with zipfile.ZipFile(e) as z:
+                        found += [(e.stat().st_ctime, Path(i.filename).name, e, i.filename) for i in z.infolist()
+                                  if Path(i.filename).suffix.lower() in SIDE_FILES and i.file_size < 5_000_000]
+                except (OSError, zipfile.BadZipFile):
+                    pass  # still downloading, or not for us
+    return [f[1:] for f in sorted(found, key=lambda f: f[0], reverse=True)]
+
+
+def add_subtitle(film, path, inside):
+    """Copy a downloaded subtitle next to the film under the film's name, never replacing a file."""
+    data = zipfile.ZipFile(path).read(inside) if inside else path.read_bytes()
+    suffix, number = Path(inside or path).suffix.lower(), 1
+    target = film.with_name(film.stem + suffix)
+    while target.exists():
+        number += 1
+        target = film.with_name(f"{film.stem}.{number}{suffix}")
+    target.write_bytes(data)
+
+
+def search_online(app, film):
+    """Open a web search for the film's subtitles and pick up the file the user downloads. True if one was added."""
+    since = time.time()
+    query = quote_plus(f"{search_title(film)} subtitles srt opensubtitles")
+    subprocess.run(["/usr/bin/open", f"https://www.google.com/search?q={query}"], check=False)
+    frame, ignored = 0, set()
+    while True:
+        new = [] if frame % 10 else [d for d in downloads(film, since) if d[1:] not in ignored]
+        if new:
+            picked = app.menu("Use this subtitle?", [(d[0], "") for d in new] + [("Keep waiting", "")], 0, "back")
+            if picked is None:
+                return False
+            if picked < len(new):
+                add_subtitle(film, *new[picked][1:])
+                return True
+            ignored.update(d[1:] for d in new)
+        app.waiting(frame, f"Searching the web for {search_title(film)}",
+                    ["Download an .srt or .zip file in your browser.", "It shows up here by itself."], "back")
+        frame += 1
+        if app.key(0.1) in ("esc", "q", "left"):
+            return False
+
+
+def first_subtitle(app, film, subs, a, language, back):
+    """Return the subtitle to start with, from the command line if given there, otherwise ask.
+
+    Returns None if the user backed out and SEARCH for an online search.
+    """
+    if a.sub:
+        number = next((i for i, s in enumerate(subs, 1) if s[0] == a.sub), 0)
+        if not number and a.sub != "none":
+            raise Problem(f"No '{a.sub}' subtitle. Available: {', '.join(s[0] for s in subs) or 'none'}")
+        return number
+    number = next((i for i, s in enumerate(subs, 1) if s[3] == a.sub_number), 0)
+    if number:
+        return number
+    options = [("Off", "")] + [(s[1], "") for s in subs] + [(f"Search online for {search_title(film)}", "opens your browser")]
+    default = next((i for i, s in enumerate(subs, 1) if s[0] == language), 1 if subs else 0)
+    picked = app.menu("Which subtitle?" if subs else "This film has no subtitles", options, default, back)
+    return SEARCH if picked == len(options) - 1 else picked
+
+
+def play(app, cast, base, film, subs, active, start, seconds):
+    """Play one film until it ends or the user stops it. Returns True if it ended by itself."""
+    mc = cast.media_controller
+    tracks = [{"trackId": i, "type": "TEXT", "subtype": "SUBTITLES", "name": s[1], "language": s[0],
+               "trackContentId": f"{base}/{i}.vtt", "trackContentType": "text/vtt"}
+              for i, s in enumerate(subs, 1)]
+
+    def begin():
+        mc.play_media(f"{base}/film.mp4", "video/mp4", title=film.stem, current_time=start,
+                      media_info={"tracks": tracks, "textTrackStyle": STYLE,
+                                  "metadata": {"metadataType": 0, "title": film.stem}})
+        mc.block_until_active(timeout=30)
+        for _ in range(60):
+            if mc.status.content_id == f"{base}/film.mp4" and mc.status.player_state in ("PLAYING", "PAUSED"):
+                return
+            time.sleep(0.5)
+        raise Problem(f"The TV did not start playing ({mc.status.player_state}, {mc.status.idle_reason}).")
+
+    def show(number):
+        mc.update_status()
+        mc.enable_subtitle(number) if number else mc.disable_subtitle()
+
+    app.wait(f"Starting {film.stem} …", begin)
+    if active:
+        show(active)
+    began = time.time()
+    while seconds is None or time.time() - began < seconds:
+        st = mc.status
+        if st.player_state == "IDLE" and st.idle_reason:
+            return st.idle_reason == "FINISHED"
+        on = [t for t in st.current_subtitle_tracks or [] if 1 <= t <= len(subs)]
+        app.player(film.stem, st.player_state.lower(), st.adjusted_current_time or 0, st.duration or 0,
+                   subs[on[0] - 1][1] if on else "Off")
+        key = app.key(0.5)
+        if key == "space":
+            mc.play() if st.player_state == "PAUSED" else mc.pause()
+        elif key in ("left", "right"):
+            mc.seek(max((st.adjusted_current_time or 0) + (30 if key == "right" else -30), 0))
+        elif key == "s" and subs:
+            picked = app.menu("Which subtitle?", [("Off", "")] + [(s[1], "") for s in subs],
+                              on[0] if on else 0, "back to film")
+            if picked is not None:
+                show(picked)
+        elif key == "q":
+            mc.stop()
+            return False
+    return False
+
+
+def run(app, a):
+    films = find_films(a.film)
+    tv = choose_tv(app, a.tv)
+    if not tv:
+        return
+    tv_name, model, ip, port, _ = tv
+    app.info = [f"{tv_name} · {model}"]
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect((ip, port))
+        my_ip = s.getsockname()[0]
+    with ThreadPoolExecutor(8) as pool:
+        lengths = app.wait("Reading films …", lambda: list(pool.map(length, films)))
+
+    cast, files, server = None, {}, serve_on(my_ip)
+    server.files = files
+    base = f"http://{my_ip}:{server.server_address[1]}"
+    current, language, rounds = 0, None, 0
+    try:
+        while True:
+            if len(films) > 1:
+                current = app.menu("What do you want to watch?", list(zip([f.stem for f in films], lengths)), current)
+                if current is None:
+                    return
+            film = films[current]
+            subs = app.wait("Preparing subtitles …", lambda: subtitles(film))
+            active = first_subtitle(app, film, subs, a, language, "back" if len(films) > 1 else "exit")
+            while active == SEARCH:
+                known = {s[2] for s in subs}
+                if search_online(app, film):
+                    subs = app.wait("Preparing subtitles …", lambda: subtitles(film))
+                added = next((i for i, s in enumerate(subs, 1) if s[2] not in known), 0)
+                active = added or first_subtitle(app, film, subs, a, language, "back" if len(films) > 1 else "exit")
+            if active is None:
+                if len(films) > 1:
+                    continue
+                return
+            language = subs[active - 1][0] if active else language
+            rounds += 1
+            files[f"/{rounds}/film.mp4"] = (film, "video/mp4")
+            for i, s in enumerate(subs, 1):
+                files[f"/{rounds}/{i}.vtt"] = (s[2], "text/vtt; charset=utf-8")
+            if not cast:
+                cast = pychromecast.get_chromecast_from_host((ip, port, None, None, tv_name))
+                app.wait(f"Connecting to {tv_name} …", lambda: cast.wait(timeout=15))
+            ended = play(app, cast, f"{base}/{rounds}", film, subs, active, a.start, a.seconds)
+            if len(films) == 1 or a.seconds:
+                return
+            a.start = 0
+            if ended:
+                current = min(current + 1, len(films) - 1)
+    finally:
+        if cast:
+            cast.quit_app()
+            time.sleep(1)
+            cast.disconnect()
+        server.shutdown()
 
 
 def main():
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description="Play local films on a Chromecast, with their subtitles.")
     p.add_argument("film", nargs="?", help="part of the file name, or a full path")
     p.add_argument("--tv", help="part of the TV's name, or its IP address")
     p.add_argument("--sub", help="language code such as eng or swe, or none")
@@ -196,107 +444,34 @@ def main():
     p.add_argument("--seconds", type=float, help="stop after this many seconds (for testing)")
     a = p.parse_args()
 
-    films = sorted(f for f in FOLDER.iterdir() if f.suffix.lower() in (".mp4", ".m4v"))
-    if a.film and Path(a.film).is_file():
-        films = [Path(a.film).resolve()]
-        if films[0].suffix.lower() not in (".mp4", ".m4v"):
-            sys.exit(f"Only .mp4 and .m4v films can be cast, not {films[0].name}.")
-    elif a.film:
-        films = [f for f in films if a.film.lower() in f.name.lower()]
-    if not films:
-        sys.exit("No matching film.")
+    def leave(*_):
+        raise KeyboardInterrupt
 
-    tv_name, _, ip, port, _ = choose_tv(a.tv)
-    print(f"Playing on: {tv_name}\n")
-    film = films[0] if len(films) == 1 else films[choose("Film", [f.stem for f in films], 1)]
-
-    print("Preparing subtitles …")
-    subs = subtitles(film)
-    if a.sub:
-        active = next((i for i, s in enumerate(subs, 1) if s[0] == a.sub), 0)
-        if not active and a.sub != "none":
-            sys.exit(f"No '{a.sub}' subtitle. Available: {', '.join(s[1] for s in subs) or 'none'}")
-    elif a.sub_number and 1 <= a.sub_number <= len(subs):
-        active = a.sub_number
-    elif subs:
-        active = choose("Subtitle", ["Off"] + [s[1] for s in subs], 2)
-    else:
-        active = 0
-        print("This film has no subtitles.")
-
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.connect((ip, port))
-        my_ip = s.getsockname()[0]
-    files = {"/film.mp4": (film, "video/mp4")}
-    files |= {f"/{i}.vtt": (s[2], "text/vtt; charset=utf-8") for i, s in enumerate(subs, 1)}
-    server = serve(files, my_ip)
-    base = f"http://{my_ip}:{server.server_address[1]}"
-    tracks = [{"trackId": i, "type": "TEXT", "subtype": "SUBTITLES", "name": s[1], "language": s[0],
-               "trackContentId": f"{base}/{i}.vtt", "trackContentType": "text/vtt"}
-              for i, s in enumerate(subs, 1)]
-
-    cast = pychromecast.get_chromecast_from_host((ip, port, None, None, tv_name))
-    cast.wait(timeout=15)
-    mc = cast.media_controller
-    mc.play_media(f"{base}/film.mp4", "video/mp4", title=film.stem, current_time=a.start,
-                  media_info={"tracks": tracks, "textTrackStyle": STYLE, "metadata": {"metadataType": 0, "title": film.stem}})
-    mc.block_until_active(timeout=30)
-    for _ in range(60):
-        if mc.status.player_state in ("PLAYING", "PAUSED"):
-            break
-        time.sleep(0.5)
-    else:
-        sys.exit(f"The TV did not start playing ({mc.status.player_state}, {mc.status.idle_reason}).")
-
-    def show(n):
-        mc.update_status()
-        mc.enable_subtitle(n) if n else mc.disable_subtitle()
-
-    if active:
-        show(active)
-    print(f"\nPlaying: {film.stem} on {tv_name}\nspace pause · ←/→ 30 s · s next subtitle · q stop\n")
-
-    began, old = time.time(), None
-    if sys.stdin.isatty():
-        old = termios.tcgetattr(sys.stdin)
-        tty.setcbreak(sys.stdin)
+    failed = None
+    signal.signal(signal.SIGTERM, leave)
+    signal.signal(signal.SIGHUP, leave)
     try:
-        while a.seconds is None or time.time() - began < a.seconds:
-            st = mc.status
-            if st.player_state == "IDLE" and st.idle_reason:
-                print(f"\nEnded ({st.idle_reason}).")
-                return
-            on = st.current_subtitle_tracks
-            name = subs[on[0] - 1][1] if on else "off"
-            print(f"\r\033[K{st.player_state.lower()} {clock(st.adjusted_current_time)} / "
-                  f"{clock(st.duration)}  subtitle: {name}", end="", flush=True)
-            if not old:
-                time.sleep(1)
-                continue
-            if not select.select([sys.stdin], [], [], 1)[0]:
-                continue
-            key = os.read(sys.stdin.fileno(), 3).decode(errors="ignore")
-            if key == " ":
-                mc.play() if st.player_state == "PAUSED" else mc.pause()
-            elif key in ("\033[C", "\033[D"):
-                mc.seek(max((st.adjusted_current_time or 0) + (30 if key[-1] == "C" else -30), 0))
-            elif key == "s" and subs:
-                active = (active + 1) % (len(subs) + 1)
-                show(active)
-            elif key == "q":
-                break
-        print()
-        cast.quit_app()
-        time.sleep(1)
+        if not (FFMPEG and FFPROBE):
+            raise Problem("ffmpeg is missing. Install it with: brew install ffmpeg")
+        if not sys.stdin.isatty():
+            raise Problem("Run this in a terminal window.")
+        with ui.App("Subtitles to Chromecast") as app:
+            try:
+                run(app, a)
+            except (Problem, pychromecast.error.PyChromecastError) as e:
+                app.problem(e if isinstance(e, Problem) else f"Lost contact with the TV ({type(e).__name__}).")
+                raise
+        ui.close_window()
     except KeyboardInterrupt:
-        print()
-        cast.quit_app()
-        time.sleep(1)
-    finally:
-        if old:
-            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old)
-        cast.disconnect()
-        server.shutdown()
+        ui.close_window()
+    except Problem as e:
+        failed = str(e)
+    except pychromecast.error.PyChromecastError as e:
+        failed = f"Lost contact with the TV ({type(e).__name__})."
+    if failed:
+        if sys.stdin.isatty():
+            ui.close_window()
+        sys.exit(f"{ui.bad('✗')} {failed}")
 
 
 if __name__ == "__main__":

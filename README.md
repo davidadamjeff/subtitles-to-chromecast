@@ -14,9 +14,11 @@ It works in two ways:
 
 ## Requirements
 
-- macOS on Apple Silicon, with Homebrew in `/opt/homebrew`
+- macOS, on Apple Silicon or Intel
 - `brew install uv ffmpeg` (uv downloads the Python parts on first run)
 - A Chromecast on the same network
+
+Run `./install.sh` to check that everything is there. It also adds the VLC extension if VLC is installed.
 
 ## Choosing the TV
 
@@ -38,9 +40,15 @@ It also works from a terminal, with part of a film's name or the full path of a 
 
 `--tv` takes part of the TV's name or its IP address. `--sub` takes a language code such as `eng`, or `none`. `--start` is in seconds.
 
+### No subtitle?
+
+The subtitle menu always has **Search online**. It opens a web search for the film in your browser. Download an
+`.srt` or `.zip`, and the launcher spots it in Downloads and offers to use it. It is saved next to the film under the
+film's name, so it's there next time too. Nothing is downloaded automatically.
+
 ## Use from VLC
 
-Install the extension once, then restart VLC:
+Install the extension once with the command below, then restart VLC:
 
 ```bash
 ./install.sh
@@ -52,14 +60,28 @@ move this folder.
 
 ## Keys
 
-| Key | Action |
-|---|---|
-| Space | Pause / play |
-| ← / → | Back / forward 30 s |
-| S | Next subtitle |
-| Q | Stop |
+| Key | In menus | While watching |
+|---|---|---|
+| ↑ / ↓ | Choose | |
+| Enter | Confirm | |
+| Esc | Back or exit | |
+| Space | | Pause / play |
+| ← / → | | Back / forward 30 s |
+| S | | Choose subtitle |
+| Q | Back or exit | Stop |
 
-Keep the Terminal window open and the Mac awake while watching.
+Exit also closes the Terminal window if you started by double-clicking. Keep the window open and the Mac awake
+while watching.
+
+## Permissions
+
+No administrator rights, Accessibility or Screen Recording access are needed. Depending on the Mac, macOS may ask:
+
+- **Terminal wants to find devices on your local network:** needed to find the Chromecast and send it the film.
+- **Terminal wants to access your Downloads, Desktop or Documents folder:** only if the films or this folder are there.
+- **Accept incoming network connections:** only if the macOS firewall is on. The Chromecast fetches the film from the Mac.
+
+If you downloaded this as a ZIP, macOS may block the first double-click. Allow it in System Settings > Privacy & Security.
 
 ## Limits
 
