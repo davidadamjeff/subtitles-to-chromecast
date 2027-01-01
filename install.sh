@@ -18,13 +18,16 @@ print -r -- "  ${bold}Subtitles to Chromecast${off}"
 print -r -- "  ${dim}Play local videos on a Chromecast, with their subtitles${off}"
 print -r -- ""
 
-missing=()
 if [[ "$(uname -s)" == Darwin ]]; then ok "macOS" "$(sw_vers -productVersion)"
 else fail "macOS" "this only runs on a Mac"; exit 1; fi
-for tool in uv ffmpeg; do
-  if command -v $tool >/dev/null; then ok "$tool" "$(command -v $tool)"
-  else fail "$tool" "not installed"; missing+=$tool; fi
-done
+check_tools() {
+  missing=()
+  if command -v uv >/dev/null; then ok "uv" "$(command -v uv)"
+  else fail "uv" "not installed; it runs the launcher"; missing+=uv; fi
+  if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then ok "ffmpeg" "$(command -v ffmpeg)"
+  else fail "ffmpeg" "not installed; it reads the subtitles"; missing+=ffmpeg; fi
+}
+check_tools
 
 if [[ -d /Applications/VLC.app || -d "$HOME/Applications/VLC.app" ]]; then
   if mkdir -p "$target" && LAUNCHER="$launcher" /usr/bin/perl -pe \
@@ -41,9 +44,30 @@ fi
 
 print -r -- ""
 if (( $#missing )); then
-  print -r -- "  ${bold}One thing left:${off} ${blue}brew install ${missing}${off}"
-  print -r -- ""
-  exit 1
+  if ! command -v brew >/dev/null; then
+    print -r -- "  ${bold}One thing left:${off} install ${(j: and :)missing}. The easiest way is with Homebrew:"
+    print -r -- "  ${blue}1.${off} Install Homebrew from ${blue}https://brew.sh${off} ${dim}(asks for your Mac password)${off}"
+    print -r -- "  ${blue}2.${off} Run this again: ${blue}${(q-)here}/install.sh${off}"
+    print -r -- ""
+    exit 1
+  fi
+  # Only ask a person: not when run by the updater or an AI agent.
+  answer=n
+  if [[ -t 0 && -t 1 ]]; then
+    read -r "answer?  ${bold}Install ${(j: and :)missing} with Homebrew now?${off} ${dim}[Y/n]${off} " || answer=n
+    print -r -- ""
+  fi
+  if [[ "$answer" == (|[Yy]*) ]]; then
+    brew install $missing
+    print -r -- ""
+    check_tools
+    print -r -- ""
+  fi
+  if (( $#missing )); then
+    print -r -- "  ${bold}One thing left:${off} ${blue}brew install ${missing}${off}"
+    print -r -- ""
+    exit 1
+  fi
 fi
 print -r -- "  ${bold}Ready${off}"
 print -r -- "  ${blue}❯${off} Double-click ${bold}Cast with subtitles.command${off} ${dim}in ${here/#$HOME/~}${off}"

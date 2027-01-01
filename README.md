@@ -15,15 +15,17 @@ It works in two ways, and one install covers both:
 
 ## Install
 
-You need a Mac (Apple Silicon or Intel) and a Chromecast on the same network. With [Homebrew](https://brew.sh), paste
-this into Terminal:
+You need a Mac (Apple Silicon or Intel) and a Chromecast on the same network. Paste this into Terminal:
 
 ```bash
-brew install uv ffmpeg && git clone https://github.com/davidadamjeff/subtitles-to-chromecast.git ~/Movies/Chromecast && ~/Movies/Chromecast/install.sh
+git clone https://github.com/davidadamjeff/subtitles-to-chromecast.git ~/Movies/Chromecast && ~/Movies/Chromecast/install.sh
 ```
 
-Homebrew is only there to install two tools: [uv](https://docs.astral.sh/uv/), which runs the launcher, and
-[ffmpeg](https://ffmpeg.org), which reads the subtitles. If you already have both, leave out `brew install uv ffmpeg &&`.
+It needs two tools: [uv](https://docs.astral.sh/uv/), which runs the launcher, and [ffmpeg](https://ffmpeg.org), which
+reads the subtitles. If they're missing, the installer asks whether to install them with [Homebrew](https://brew.sh). If
+you don't have Homebrew either, it shows how to get it.
+
+On a new Mac, `git` may first ask to install Apple's command line tools. Say yes, then paste the line again.
 
 The launcher and your videos then live in `Movies/Chromecast`. If VLC is installed, its extension is added too; restart
 VLC to see it. If you install VLC later, or move the folder, run `install.sh` in the folder again.

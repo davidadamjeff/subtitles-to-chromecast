@@ -3,7 +3,7 @@
 cd "${0:A:h}" || exit 1
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 if ! command -v uv >/dev/null; then
-  print "uv is missing. Run ./install.sh to see what to install."
+  print "uv is missing. Run ./install.sh to install it."
   exit 1
 fi
 # Hide the login lines Terminal prints first.

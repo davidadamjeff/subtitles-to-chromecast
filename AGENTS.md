@@ -10,7 +10,7 @@ one direct dependency, `pychromecast`, which `uv` fetches from PyPI along with w
 
 | File | What to look at |
 |---|---|
-| `install.sh` | Checks for `uv` and ffmpeg. Its only change is to copy the VLC extension into place, if VLC is installed |
+| `install.sh` | Checks for `uv` and ffmpeg, and asks before installing them with Homebrew. Copies the VLC extension into place, if VLC is installed |
 | `Cast with subtitles.command` | Starts the launcher through `uv` |
 | `cast_with_subtitles.py` | Finds the TV, converts subtitles with ffmpeg, runs the web server the TV reads from. Uses `lsof` to see what VLC has open, and AppleScript to read its position and stop it |
 | `ui.py` | The terminal interface. Uses AppleScript to close the launcher's own Terminal window |
@@ -43,7 +43,8 @@ Report what you found, including anything that doesn't match this list. If somet
    git clone https://github.com/davidadamjeff/subtitles-to-chromecast.git ~/Movies/Chromecast
    ```
 
-3. Run the installer. It lists what is in place, and ends with an error if something is missing.
+3. Run the installer. It lists what is in place, and ends with an error if something is missing. Run without a
+   terminal, it never asks or installs tools.
 
    ```bash
    ~/Movies/Chromecast/install.sh
