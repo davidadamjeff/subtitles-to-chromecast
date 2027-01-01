@@ -23,7 +23,7 @@ one direct dependency, `pychromecast`, which `uv` fetches from PyPI along with w
 What you should find:
 
 - **Network:** it talks to Chromecasts on the local network. While the launcher is open, a web server on the computer's local
-  address, on a random port, serves the videos picked in that session and their subtitles, and nothing else. It uses
+  address, on a random port, serves the video being played and its subtitles, and nothing else. It uses
   plain HTTP without a password, so others on the same network could fetch them if they knew the address.
 - **Internet:** PyPI, through `uv`, for the dependency; `uv` also downloads Python if there is no 3.11 or later.
   GitHub, only when the user presses U and agrees to update, which then runs the new code. Google, only when the user picks Search online, which opens a search for the video's name in the browser.

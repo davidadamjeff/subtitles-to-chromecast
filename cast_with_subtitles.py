@@ -132,14 +132,22 @@ def serve_on(my_ip):
         def do_HEAD(self):
             self.do_GET()
 
+        def missing(self):
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_GET(self):
-            if self.path not in self.server.files:
-                self.send_response(404)
-                self.send_header("Content-Length", "0")
-                self.end_headers()
+            found = self.server.files.get(self.path)
+            if not found:
+                self.missing()
                 return
-            path, ctype = self.server.files[self.path]
-            size = path.stat().st_size
+            path, ctype = found
+            try:
+                size = path.stat().st_size
+            except OSError:
+                self.missing()
+                return
             start, end, code = 0, size - 1, 200
             m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
             if m and (m[1] or m[2]):
@@ -171,11 +179,12 @@ def serve_on(my_ip):
                     while left and (chunk := f.read(min(1 << 20, left))):
                         self.wfile.write(chunk)
                         left -= len(chunk)
-            except (BrokenPipeError, ConnectionResetError):
+            except OSError:  # the TV hung up, or the file is gone
                 self.close_connection = True
 
     server = ThreadingHTTPServer((my_ip, 0), Handler)
     server.daemon_threads = True
+    server.handle_error = lambda *_: None  # the default prints over the screen
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
@@ -190,20 +199,23 @@ def find_tvs(seconds=3, longest=12):
     browser = CastBrowser(SimpleCastListener(), zc)
     browser.start_discovery()
     began, tvs = time.time(), {}
-    while time.time() - began < (seconds if tvs else longest):
-        time.sleep(0.25)
-        for d in list(browser.devices.values()):
-            if d.uuid in tvs or d.cast_type in ("audio", "group"):
-                continue
-            for service in list(d.services):
-                info = zc.get_service_info("_googlecast._tcp.local.", getattr(service, "name", None) or "", timeout=1000)
-                ipv4 = info.parsed_addresses(zeroconf.IPVersion.V4Only) if info else []
-                if ipv4:
-                    tvs[d.uuid] = (d.friendly_name or ipv4[0], d.model_name or "Chromecast", ipv4[0], info.port,
-                                   str(d.uuid))
-                    break
-    browser.stop_discovery()
-    zc.close()
+    try:
+        while time.time() - began < (seconds if tvs else longest):
+            time.sleep(0.25)
+            for d in list(browser.devices.values()):
+                if d.uuid in tvs or d.cast_type in ("audio", "group"):
+                    continue
+                for service in list(d.services):
+                    info = zc.get_service_info("_googlecast._tcp.local.", getattr(service, "name", None) or "",
+                                               timeout=1000)
+                    ipv4 = info.parsed_addresses(zeroconf.IPVersion.V4Only) if info else []
+                    if ipv4:
+                        tvs[d.uuid] = (d.friendly_name or ipv4[0], d.model_name or "Chromecast", ipv4[0], info.port,
+                                       str(d.uuid))
+                        break
+    finally:
+        browser.stop_discovery()
+        zc.close()
     return sorted(tvs.values())
 
 
@@ -338,7 +350,7 @@ def choose_video(app, a, state, vlc):
             # the first match instead.
             selected = len(head) - 1 if opened and opened != state.given else 0
             if a.video:
-                selected = len(head) + next(i for i, (_, _, count) in enumerate(rows) if count is None)
+                selected = len(head) + next((i for i, (_, _, count) in enumerate(rows) if count is None), 0)
         picked = app.menu("What do you want to watch?", [h[1:] for h in head] + options, selected, "back to TVs",
                           zero=bool(last), tree=True, head=len(head),
                           changed=(lambda: video_in_vlc() != opened) if vlc else None)
@@ -570,6 +582,7 @@ def play(app, cast, base, video, subs, active, start, seconds, back):
         show(active)
     began = asked = time.time()
     position, reported, ours = start, None, cast.app_id
+    target = jumped = 0
     while seconds is None or time.time() - began < seconds:
         st = mc.status
         if cast.app_id != ours or (st.content_id and st.content_id != f"{base}/video.mp4"):
@@ -593,7 +606,10 @@ def play(app, cast, base, video, subs, active, start, seconds, back):
         if key == "space":
             mc.play() if st.player_state == "PAUSED" else mc.pause()
         elif key in ("left", "right"):
-            mc.seek(max((st.adjusted_current_time or 0) + (30 if key == "right" else -30), 0))
+            # Right after a jump the TV may still report the old position, so count on from where we asked it to go.
+            now = target if time.time() - jumped < 2 else st.adjusted_current_time or 0
+            target, jumped = max(now + (30 if key == "right" else -30), 0), time.time()
+            mc.seek(target)
         elif key == "s" and subs:
             picked = app.menu("Which subtitle?", [("Off", "")] + [(s[1], "") for s in subs],
                               on[0] if on else 0, "back to video", update=False)
@@ -638,7 +654,7 @@ def watch(app, a, tv, state, vlc):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.connect((ip, port))
         my_ip = s.getsockname()[0]
-    cast, files, server = None, {}, serve_on(my_ip)
+    cast, starting, files, server = None, False, {}, serve_on(my_ip)
     server.files = files
     base = f"http://{my_ip}:{server.server_address[1]}"
     language, rounds = None, 0
@@ -692,8 +708,11 @@ def watch(app, a, tv, state, vlc):
             if not cast:
                 cast = pychromecast.get_chromecast_from_host((ip, port, None, None, tv_name))
                 app.wait(f"Connecting to {tv_name} …", lambda: cast.wait(timeout=15))
+            starting = True
             position = play(app, cast, f"{base}/{rounds}", video, subs, active, start, a.seconds,
                             "stop, back to videos")
+            starting = False
+            files.clear()  # the TV is done with them
             if a.seconds:
                 return True
             a.start = a.sub = a.sub_number = None
@@ -704,10 +723,21 @@ def watch(app, a, tv, state, vlc):
                 rest = [v for v in find_videos(a.video) if v.parent == video.parent]
                 state.at = next(iter(rest[rest.index(video) + 1:] if video in rest else []), video)
     finally:
-        # Closing the window both ends the input and sends signals. None of them may interrupt stopping the TV.
-        before = signal.getsignal(signal.SIGINT)
-        on_stop(signal.SIG_IGN)
+        # Closing the window both ends the input and sends signals. None of them may interrupt stopping the TV, so
+        # try again if one arrives before they are all ignored.
+        interrupted = False
+        while True:
+            try:
+                before = signal.getsignal(signal.SIGINT)
+                on_stop(signal.SIG_IGN)
+                break
+            except KeyboardInterrupt:
+                interrupted = True
         if cast:
+            # Stopped while the TV was still opening its player: wait for that, or it stays open.
+            waited = time.time()
+            while starting and cast.app_id != pychromecast.APP_MEDIA_RECEIVER and time.time() - waited < 5:
+                time.sleep(0.25)
             # Leave the TV alone if something else has been started on it since.
             playing = cast.media_controller.status.content_id
             if cast.app_id == pychromecast.APP_MEDIA_RECEIVER and (not playing or playing.startswith(base)):
@@ -715,6 +745,8 @@ def watch(app, a, tv, state, vlc):
                 time.sleep(1)
             cast.disconnect()
         server.shutdown()
+        if interrupted:
+            raise KeyboardInterrupt
         on_stop(before)
 
 

@@ -240,12 +240,16 @@ def close_window():
     """
     if os.environ.get("TERM_PROGRAM") != "Apple_Terminal":
         return
+    try:
+        terminal = os.ttyname(0)
+    except OSError:
+        return  # the window is already gone
     script = f'''repeat 20 times
         delay 0.25
         tell application "Terminal"
             repeat with w in windows
                 try
-                    if (count tabs of w) is 1 and tty of tab 1 of w is "{os.ttyname(0)}" ¬
+                    if (count tabs of w) is 1 and tty of tab 1 of w is "{terminal}" ¬
                         and (count processes of tab 1 of w) is 0 then
                         close w saving no
                         return
