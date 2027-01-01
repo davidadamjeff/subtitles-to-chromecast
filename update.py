@@ -4,7 +4,7 @@ from pathlib import Path
 
 import system
 
-VERSION = "v1.12"
+VERSION = "v1.13"
 REPO = "github.com/davidadamjeff/subtitles-to-chromecast"
 FOLDER = Path(__file__).resolve().parent
 LAUNCHER = FOLDER / system.LAUNCHER
@@ -49,7 +49,7 @@ def install():
     git("merge", "--ff-only", "--quiet", "FETCH_HEAD",
         error="Couldn't update, because files in this folder have been changed. Nothing was touched.")
     # Refresh the VLC extension too, but only if the installed one belongs to this folder.
-    if EXTENSION.exists() and str(LAUNCHER) in EXTENSION.read_text(errors="replace"):
+    if EXTENSION.exists() and str(LAUNCHER) in EXTENSION.read_text(encoding="utf-8", errors="replace"):
         subprocess.run([str(FOLDER / "install.sh")], capture_output=True, stdin=subprocess.DEVNULL)
 
 

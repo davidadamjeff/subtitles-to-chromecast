@@ -15,7 +15,7 @@ def key(video):
 
 def read():
     try:
-        entries = json.loads(FILE.read_text())
+        entries = json.loads(FILE.read_text(encoding="utf-8"))
         return entries if isinstance(entries, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -25,7 +25,7 @@ def write(entries):
     latest = sorted(entries.items(), key=lambda e: e[1].get("when", 0))[-KEEP:]
     FILE.parent.mkdir(parents=True, exist_ok=True)
     part = FILE.with_suffix(".part")
-    part.write_text(json.dumps(dict(latest), indent=1, ensure_ascii=False))
+    part.write_text(json.dumps(dict(latest), indent=1, ensure_ascii=False), encoding="utf-8")
     part.replace(FILE)
 
 

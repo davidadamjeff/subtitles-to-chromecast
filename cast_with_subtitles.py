@@ -3,7 +3,8 @@
 # dependencies = ["pychromecast>=14,<15"]
 # ///
 """Cast local videos to a Chromecast, with their subtitles as WebVTT (no re-encoding)."""
-import argparse, hashlib, json, os, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import argparse, hashlib, ipaddress, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading
+import time
 import unicodedata, zipfile, zlib
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -66,7 +67,7 @@ def convert(source, outputs):
     if subprocess.run(cmd, input=read_text(source).encode() if side else b"", capture_output=True).returncode:
         raise Problem(f"Couldn't read the subtitles in {source.name}.")
     # ffmpeg turns a file that isn't subtitles, such as a web page, into an empty list without complaining.
-    if side and "-->" not in Path(f"{outputs[0][1]}.part").read_text():
+    if side and "-->" not in Path(f"{outputs[0][1]}.part").read_text(encoding="utf-8"):
         raise Problem(f"There are no subtitles in {source.name}.")
     for _, vtt in outputs:
         Path(f"{vtt}.part").rename(vtt)
@@ -90,16 +91,26 @@ def with_language(subs, code):
     return min(numbers, key=lambda i: "forced" in subs[i - 1][1].lower(), default=None)
 
 
+def plain(text):
+    """Return text in a form to compare: case doesn't matter, nor does whether å is stored as one character or two."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", text).casefold())
+
+
+def rest_of_name(side, video):
+    """Return what a subtitle file has after the video's name, or None if it isn't named after the video."""
+    name, start = unicodedata.normalize("NFC", side.stem), unicodedata.normalize("NFC", video.stem)
+    rest = name[len(start):]
+    return rest if plain(name[:len(start)]) == plain(start) and not rest[:1].isalnum() else None
+
+
 def belongs(side, video, videos):
     """Whether a subtitle file is for this video: it has the video's name, perhaps with more after it.
 
     'Show 10.srt' is not for 'Show 1', and 'Film Part Two.srt' not for 'Film' if there is a 'Film Part Two' as well.
     """
-    def fits(v):
-        rest = side.stem[len(v.stem):]
-        return side.stem.startswith(v.stem) and not rest[:1].isalnum()
-
-    return fits(video) and not any(len(v.stem) > len(video.stem) and fits(v) for v in videos)
+    rest = rest_of_name(side, video)
+    others = [rest_of_name(side, v) for v in videos]
+    return rest is not None and not any(o is not None and len(o) < len(rest) for o in others)
 
 
 def subtitles(video, broken=None):
@@ -137,7 +148,7 @@ def subtitles(video, broken=None):
     for side in own + stray:
         sure = side in own or len(videos) == 1
         position += sure
-        tag = side.stem[len(video.stem):] if side in own else side.stem
+        tag = rest_of_name(side, video) if side in own else side.stem
         lang = language_in(tag) if sure else None
         tag = tag.strip(". ")
         if not lang:
@@ -273,11 +284,11 @@ def choose_tv(app, wanted, ask):
     """Pick a TV by name or address if given, the only one if there is one, otherwise ask. With ask, always ask."""
     tvs = app.wait("Looking for Chromecasts …", find_tvs)
     if wanted:
-        named = [t for t in tvs if wanted.lower() in t[0].lower()]
+        named = [t for t in tvs if plain(wanted) in plain(t[0]) or wanted == t[2]]
         if not named:
             try:
-                return wanted, "Chromecast", socket.gethostbyname(wanted), 8009, None
-            except OSError:
+                return wanted, "Chromecast", str(ipaddress.IPv4Address(wanted)), 8009, None
+            except ValueError:
                 raise Problem(f"No TV called '{wanted}'. Found: {', '.join(t[0] for t in tvs) or 'none'}")
         tvs = named
     while not tvs:
@@ -287,11 +298,11 @@ def choose_tv(app, wanted, ask):
         tvs = app.wait("Looking for Chromecasts …", find_tvs)
     if len(tvs) == 1 and not ask:
         return tvs[0]
-    last = LAST_TV.read_text().strip() if LAST_TV.exists() else ""
+    last = LAST_TV.read_text(encoding="utf-8").strip() if LAST_TV.exists() else ""
     default = next((i for i, t in enumerate(tvs) if t[4] == last), 0)
     picked = app.menu("Where do you want to watch?", [(t[0], t[1]) for t in tvs], default, None)
     CACHE.mkdir(parents=True, exist_ok=True)
-    LAST_TV.write_text(tvs[picked][4])
+    LAST_TV.write_text(tvs[picked][4], encoding="utf-8")
     return tvs[picked]
 
 
@@ -319,7 +330,7 @@ def find_videos(text):
         for folder, subfolders, names in os.walk(top):
             subfolders[:] = [f for f in subfolders if not f.startswith(".")]
             videos += [Path(folder, n) for n in names if n.lower().endswith(VIDEOS) and not n.startswith(".")]
-        videos = [v for v in videos if (text or "").lower() in str(v.relative_to(top)).lower()]
+        videos = [v for v in videos if plain(text or "") in plain(str(v.relative_to(top)))]
         found += sorted(videos, key=lambda v: [by_name(part) for part in v.relative_to(top).parts])
     if text and not found:
         raise Problem(f"No video matching '{text}' in {' or '.join(map(str, settings.folders))}.")
@@ -761,7 +772,8 @@ def watch(app, a, tv, state, vlc):
         my_ip = s.getsockname()[0]
     cast, starting, files, server = None, threading.Event(), {}, serve_on(my_ip)
     server.files = files
-    base = f"http://{my_ip}:{server.server_address[1]}"
+    secret = secrets.token_urlsafe(12)  # so that others on the network can't guess the address
+    base = f"http://{my_ip}:{server.server_address[1]}/{secret}"
     language, rounds = settings.subtitle, 0
     try:
         while True:
@@ -809,9 +821,9 @@ def watch(app, a, tv, state, vlc):
                 if at is not None:
                     app.wait("Stopping VLC …", stop_vlc)
             rounds += 1
-            files[f"/{rounds}/video.mp4"] = (video, "video/mp4")
+            files[f"/{secret}/{rounds}/video.mp4"] = (video, "video/mp4")
             for i, s in enumerate(subs, 1):
-                files[f"/{rounds}/{i}.vtt"] = (s[2], "text/vtt; charset=utf-8")
+                files[f"/{secret}/{rounds}/{i}.vtt"] = (s[2], "text/vtt; charset=utf-8")
             if not cast:
                 cast = pychromecast.get_chromecast_from_host((ip, port, None, None, tv_name))
                 app.wait(f"Connecting to {tv_name} …", lambda: cast.wait(timeout=15))
