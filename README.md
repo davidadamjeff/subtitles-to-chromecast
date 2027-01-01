@@ -2,8 +2,11 @@
 
 Play local videos on a Chromecast **with their subtitles**, from a Mac.
 
-VLC 3 drops subtitles when casting. This sends the original file plus the subtitles as WebVTT instead, so
-nothing is re-encoded and the picture quality stays the same.
+VLC 3 currently drops subtitles when casting to a Chromecast
+([VLC issue #19310](https://code.videolan.org/videolan/vlc/-/work_items/19310), marked as fixed for VLC 4). This sends
+the original file plus the subtitles as WebVTT instead, so nothing is re-encoded and the picture quality stays the same.
+
+![The launcher's list of videos, with Continue last video at the top](docs/videos.png)
 
 It works in two ways, and one install covers both:
 
@@ -54,9 +57,9 @@ again folds it. ← folds the folder you are in.
 
 ### Continue where you stopped
 
-**Continue last video**, at the top of the list, resumes the last video you didn't finish, with the same subtitle. If
-you pick a video you've started before, you're asked whether to continue or start over. Coming from VLC, you can also
-continue from where VLC was. The last 5% of a video counts as finished.
+Press `0` for **Continue last video**, which resumes the last video you didn't finish, with the same subtitle. If you
+pick a video you've started before, you're asked whether to continue or start over. The last 5% of a video counts as
+finished.
 
 Positions are saved while you watch, so they survive the Mac or TV being switched off. They are kept only on your Mac,
 in `~/Library/Application Support/subtitles-to-chromecast/positions.json`. Delete the file to forget everything.
@@ -69,14 +72,16 @@ video's name, so it's there next time too. Nothing is downloaded automatically.
 
 ## Use from VLC
 
-Open a video and choose VLC > Extensions > Cast with subtitles. Playback in VLC stops, and a Terminal window takes over.
-It offers to continue from where VLC was, with the same subtitle, or asks for one if subtitles are off in VLC. If there
-are several TVs, you pick one first.
+Open a video and choose VLC > Extensions > Cast with subtitles. Playback in VLC stops, and the launcher opens in a
+Terminal window with the video at the top of the list as **Fetch from VLC**. Pick it to continue from where VLC was. The
+subtitle you had on in VLC is suggested.
 
-You can also start from the other end: when VLC has a video open, the launcher's list starts with **Fetch from VLC**,
-which offers to continue from the same place. That works without the extension.
+It works the other way around too, and without the extension: when VLC has a video open, **Fetch from VLC** shows up in
+the launcher's list.
 
 ## Keys
+
+![A video playing, with its position, subtitle and keys](docs/playing.png)
 
 | Key | In menus | While watching |
 |---|---|---|
@@ -118,7 +123,12 @@ If you downloaded this as a ZIP, macOS may block the first double-click. Allow i
 
 ## Limits
 
+- Mac only for now. Windows and Linux aren't supported.
 - `.mp4` and `.m4v` only, with codecs the Chromecast can play itself (H.264 and AAC are safe).
 - Text subtitles only: embedded tracks, or `.srt`/`.vtt` files next to the video whose names start with the video's name.
 - IPv4 only, on purpose: casting to a Chromecast over IPv6 can fail.
 - While a video plays, it and its subtitles are served over plain HTTP to the local network.
+
+## Licence
+
+[MIT](LICENSE)

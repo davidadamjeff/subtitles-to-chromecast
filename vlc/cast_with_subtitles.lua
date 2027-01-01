@@ -64,7 +64,9 @@ local function cast()
   os.execute("/bin/mkdir -p " .. quote(folder))
   local f, err = io.open(script, "w")
   if not f then return "Could not write " .. script .. ": " .. tostring(err) end
-  f:write("#!/bin/zsh\nexec " .. table.concat(args, " ") .. "\n")
+  -- The position is only right the first time, so the script then turns itself into a plain shortcut to the launcher.
+  f:write("#!/bin/zsh\n{\n  printf '%s\\n' '#!/bin/zsh' " .. quote("exec " .. quote(LAUNCHER)) .. " > \"$0\"\n  exec "
+    .. table.concat(args, " ") .. "\n}\n")
   f:close()
   os.execute("/bin/chmod 700 " .. quote(script))
   vlc.playlist.stop()

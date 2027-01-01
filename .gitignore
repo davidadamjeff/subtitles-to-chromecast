@@ -10,3 +10,6 @@
 !install.sh
 !vlc/
 !vlc/cast_with_subtitles.lua
+!LICENSE
+!docs/
+!docs/*.png

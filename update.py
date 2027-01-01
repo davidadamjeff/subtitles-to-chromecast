@@ -2,7 +2,7 @@
 import os, re, shutil, subprocess
 from pathlib import Path
 
-VERSION = "v1.5"
+VERSION = "v1.6"
 REPO = "github.com/davidadamjeff/subtitles-to-chromecast"
 FOLDER = Path(__file__).resolve().parent
 LAUNCHER = FOLDER / "Cast with subtitles.command"
