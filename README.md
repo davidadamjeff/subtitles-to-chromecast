@@ -15,12 +15,15 @@ It works in two ways, and one install covers both:
 
 ## Install
 
-You need a Mac (Apple Silicon or Intel), [Homebrew](https://brew.sh) and a Chromecast on the same network. Paste this
-into Terminal:
+You need a Mac (Apple Silicon or Intel) and a Chromecast on the same network. With [Homebrew](https://brew.sh), paste
+this into Terminal:
 
 ```bash
 brew install uv ffmpeg && git clone https://github.com/davidadamjeff/subtitles-to-chromecast.git ~/Movies/Chromecast && ~/Movies/Chromecast/install.sh
 ```
+
+Homebrew is only there to install two tools: [uv](https://docs.astral.sh/uv/), which runs the launcher, and
+[ffmpeg](https://ffmpeg.org), which reads the subtitles. If you already have both, leave out `brew install uv ffmpeg &&`.
 
 The launcher and your videos then live in `Movies/Chromecast`. If VLC is installed, its extension is added too; restart
 VLC to see it. If you install VLC later, or move the folder, run `install.sh` in the folder again.
@@ -31,6 +34,17 @@ folder or to VLC. Choose Allow: without the local network, it can't find the TV.
 To uninstall, delete the folder and
 `~/Library/Application Support/org.videolan.vlc/lua/extensions/cast_with_subtitles.lua`. Saved positions are in
 `~/Library/Application Support/subtitles-to-chromecast`.
+
+### Install with an AI agent
+
+Paste this into Claude Code, Codex or another agent that can use your terminal:
+
+```text
+Do a security check of https://github.com/davidadamjeff/subtitles-to-chromecast. Read the code itself before you run any
+of it, and tell me what you found. If it looks safe, ask me for a go-ahead, then install it by following AGENTS.md.
+```
+
+[AGENTS.md](AGENTS.md) tells the agent what to review, what the code should and shouldn't do, and how to install it.
 
 ## Choosing the TV
 
