@@ -102,12 +102,18 @@ class App:
         return KEYS.get(k, k.lower())
 
     def menu(self, question, options, selected=0, back="exit"):
-        """Let the user pick one of [(label, detail)]. Returns its index, or None for Esc, Q or Exit."""
+        """Let the user pick one of [(label, detail)]. Returns its index, or None for Esc, Q or Exit.
+
+        Rows are numbered from 1, and Exit is 0. Typing a number picks that row: at once if no longer number
+        could be meant, otherwise after a short pause.
+        """
         leave = len(options) if back == "exit" else None
         options = options + [("Exit", "")] if back == "exit" else options
+        last, typed = len(options) - (leave is not None), ""
+        digits = len(str(last))
         while True:
             cols, rows = shutil.get_terminal_size()
-            room = min(cols, 100) - 6
+            room = min(cols, 100) - 8 - digits
             show = max(3, min(len(options), rows - 16))
             top = min(max(selected - show // 2, 0), len(options) - show) if len(options) > show else 0
             labels = min(max(width(o[0]) for o in options), room - 12)
@@ -117,11 +123,25 @@ class App:
                     body.append("")
                 text = fit(label, labels)
                 text += " " * (labels - width(text) + 3)
-                body.append(f"  {accent('❯ ' + text) if i == selected else '  ' + text}"
+                number = f"{0 if i == leave else i + 1}.".rjust(digits + 1)
+                body.append(f"  {accent(f'❯ {number} {text}') if i == selected else f'  {dim(number)} {text}'}"
                             f"{dim(fit(detail, max(room - labels - 3, 1)))}")
             more = f"{selected + 1}/{len(options)}" if len(options) > show else ""
-            self.draw(body, [("↑/↓", "choose"), ("enter", "confirm"), ("esc", back)], more)
-            k = self.key(1)
+            self.draw(body, [("↑/↓", "choose"), ("0-9" if leave else "1-9", "pick"), ("enter", "confirm"),
+                             ("esc", back)], more)
+            k = self.key(0.8 if typed else 1)
+            if k is None and typed:
+                return selected
+            if k and k in "0123456789":
+                if k == "0" and not typed and leave is not None:
+                    return None
+                number = int(typed + k)
+                if 1 <= number <= last:
+                    typed, selected = typed + k, number - 1
+                    if number * 10 > last:
+                        return selected
+                continue
+            typed = ""
             if k in ("up", "k"):
                 selected = (selected - 1) % len(options)
             elif k in ("down", "j"):

@@ -64,6 +64,7 @@ move this folder.
 |---|---|---|
 | ↑ / ↓ | Choose | |
 | Enter | Confirm | |
+| Number | Pick that row (0 is Exit) | |
 | Esc | Back or exit | |
 | Space | | Pause / play |
 | ← / → | | Back / forward 30 s |
