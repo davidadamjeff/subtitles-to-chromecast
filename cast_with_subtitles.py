@@ -8,6 +8,7 @@ import time
 import unicodedata, zipfile, zlib
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from pathlib import Path
 from urllib.parse import quote_plus
 
@@ -254,7 +255,13 @@ def serve_on(my_ip):
             except OSError:  # the TV hung up, or the file is gone
                 self.close_connection = True
 
-    server = ThreadingHTTPServer((my_ip, 0), Handler)
+    class Server(ThreadingHTTPServer):
+        def server_bind(self):
+            """Skip looking up this computer's name, which isn't used and takes half a minute on some networks."""
+            TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
+
+    server = Server((my_ip, 0), Handler)
     server.daemon_threads = True
     server.handle_error = lambda *_: None  # the default prints over the screen
     threading.Thread(target=server.serve_forever, daemon=True).start()

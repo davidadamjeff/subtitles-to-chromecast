@@ -3,11 +3,13 @@
 The folder gets everything the launcher writes, plus tv.log, which says what the TV was asked to do.
 FAKE_TV changes how the TV behaves: slow, lost or other.
 """
-import os, sys, threading, time, types, urllib.error, urllib.request
+import faulthandler, fcntl, os, sys, termios, threading, time, types, urllib.error, urllib.request
 from pathlib import Path
 
 work = Path(sys.argv[1]).resolve()
 sys.argv = ["launcher", *sys.argv[2:]]
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)  # so that closing the window is noticed
+faulthandler.dump_traceback_later(25, file=open(work / "stuck.txt", "w"))  # shows where, if a test waits in vain
 os.environ.update(HOME=str(work / "home"), XDG_CACHE_HOME=str(work / "home/cache"), XDG_DATA_HOME=str(work / "home/data"))
 os.environ.pop("TERM_PROGRAM", None)  # no AppleScript from the tests
 sys.dont_write_bytecode = True

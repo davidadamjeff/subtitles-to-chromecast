@@ -3,8 +3,8 @@
 # dependencies = ["pychromecast>=14,<15"]
 # ///
 """Tests without a TV, a network or any real videos. Run them with: uv run tests/test_launcher.py"""
-import fcntl, io, os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, time
-import contextlib, unicodedata, unittest, urllib.error, urllib.request, zipfile
+import fcntl, io, os, pty, re, select, shutil, struct, subprocess, sys, tempfile, termios, time
+import contextlib, unicodedata, unittest, unittest.mock, urllib.error, urllib.request, zipfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -177,6 +177,10 @@ class WebServer(Case):
         self.assertEqual(self.get("/secret/v.mp4", Range="bytes=190-")[1], bytes(range(190, 200)))
         self.assertEqual(self.get("/secret/v.mp4", Range="bytes=500-")[0], 416)
 
+    def test_starts_without_looking_up_the_computers_name(self):
+        with unittest.mock.patch("socket.getfqdn", side_effect=AssertionError("slow on some networks")):
+            c.serve_on("127.0.0.1").server_close()
+
     def test_nothing_else_is_served(self):
         for path in ("/", "/v.mp4", "/etc/passwd", "/secret/../v.mp4"):
             self.assertEqual(self.get(path)[0], 404)
@@ -215,11 +219,13 @@ class Launcher(Case):
         shutil.copy(SMALL, self.work / "videos/A.mp4")
         shutil.copy(SMALL, self.work / "videos/B.mp4")
         (self.work / "videos/A.en.srt").write_text(SRT, encoding="utf-8")
-        self.pid, self.fd = pty.fork()
-        if not self.pid:
-            os.environ.update(TERM="xterm-256color", FAKE_TV=mode)
-            os.execv(sys.executable, [sys.executable, str(ROOT / "tests/fake_launcher.py"), str(self.work), *arguments])
+        # Not pty.fork(), which Python advises against when there are threads.
+        self.fd, terminal = pty.openpty()
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 34, 100, 0, 0))
+        self.process = subprocess.Popen([sys.executable, ROOT / "tests/fake_launcher.py", self.work, *arguments],
+                                        stdin=terminal, stdout=terminal, stderr=terminal, start_new_session=True,
+                                        env={**os.environ, "TERM": "xterm-256color", "FAKE_TV": mode})
+        os.close(terminal)
         self.screen, self.open = "", True
         self.addCleanup(self.finish)
 
@@ -235,7 +241,9 @@ class Launcher(Case):
                 except OSError:
                     break
                 self.screen += re.sub(r"\033(\[[0-9;?]*[A-Za-z]|\][^\007]*\007)", "", data)
-        self.fail(f"'{text}' never showed up. The screen ended with:\n{self.screen[-1500:]}")
+        stuck = self.work / "stuck.txt"
+        where = stuck.read_text(encoding="utf-8") if stuck.exists() else "it never started"
+        self.fail(f"'{text}' never showed up. The screen ended with:\n{self.screen[-1500:]}\nStuck at: {where}")
 
     def press(self, key, then=None):
         self.screen = ""
@@ -263,8 +271,7 @@ class Launcher(Case):
         """Wait for the launcher to end, reading what it writes so that it isn't held up."""
         end = time.time() + seconds
         while time.time() < end:
-            if self.pid is None or os.waitpid(self.pid, os.WNOHANG)[0]:
-                self.pid = None
+            if self.process.poll() is not None:
                 return
             if self.open and select.select([self.fd], [], [], 0.1)[0]:
                 with contextlib.suppress(OSError):
@@ -275,9 +282,9 @@ class Launcher(Case):
 
     def finish(self):
         self.close()
-        if self.pid:
-            os.kill(self.pid, signal.SIGKILL)
-            os.waitpid(self.pid, 0)
+        if self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
 
     def play_first(self):
         self.see("What do you want to watch?")

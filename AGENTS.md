@@ -87,6 +87,7 @@ These look like they could be simplified, but each one is there for a reason:
 | `stop_tv()` checks what the TV is playing | Someone else may have started another video on it, which should be left alone |
 | `lsof` finds VLC's video, and AppleScript is only used once it is picked | `lsof` needs no permission. AppleScript makes macOS ask for one |
 | The script that the VLC extension writes replaces itself | The position in it is only right the first time. After that it is a plain shortcut to the launcher |
+| The web server skips `HTTPServer`'s name lookup | It takes half a minute on some networks, with a blank screen |
 | Names are compared in one Unicode form and without case | macOS and downloaded files store å in two different ways |
 | Every text file is read and written with `encoding="utf-8"` | Some Linux systems use another encoding by default |
 | A subtitle's temporary file has the process number in its name | Two launchers can prepare the same subtitle at once |

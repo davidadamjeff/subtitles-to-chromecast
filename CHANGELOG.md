@@ -2,6 +2,10 @@
 
 The newest version is first. Press U in a menu to update, and pick What's new to read this before you do.
 
+## v1.16
+
+- No more blank screen for half a minute on networks where looking up the computer's name is slow
+
 ## v1.15
 
 - `--doctor` checks that everything needed is in place, without playing anything
