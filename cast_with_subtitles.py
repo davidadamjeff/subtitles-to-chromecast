@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pychromecast>=14,<15"]
 # ///
-"""Cast local videos to a Chromecast, with their subtitles as WebVTT (no re-encoding)."""
+"""Cast local videos to a Chromecast, with their subtitles as WebVTT."""
 import argparse, hashlib, ipaddress, itertools, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading
 import time
 import unicodedata, zipfile, zlib
@@ -18,8 +18,8 @@ from pychromecast.discovery import CastBrowser, SimpleCastListener
 
 sys.dont_write_bytecode = True
 import doctor
+import formats
 import history
-import mkv
 import settings
 import system
 import ui
@@ -48,6 +48,10 @@ LANGUAGES |= {short: LANGUAGES[code] for short, code in zip(
 
 class Problem(Exception):
     """Something the user needs to know about; shown without a traceback."""
+
+
+class Refused(Problem):
+    """The TV says that it can't play the video."""
 
 
 def read_text(path):
@@ -666,19 +670,48 @@ def choose_start(app, video, given, source):
     return places[picked][0] if picked < len(places) else 0
 
 
-def repackage(app, video, tracks):
-    """Make a temporary .mp4 of an .mkv, showing how far it has come. Returns the mkv.Copy, or None for Esc."""
-    copy = mkv.Copy(video, FFMPEG, *tracks)
+def choose_format(app, video, check):
+    """Say so if the TV may not be able to play the video, and offer to convert it.
+
+    Returns whether to convert (picture, sound), or None to go back.
+    """
+    if not check.about:
+        return False, False
+    possible = formats.MAYBE <= min(check.picture_fits, check.sound_fits)
+    slow = "a film can take half an hour or more" + (", and HDR colours turn paler" if formats.is_hdr(check.picture) else "")
+    rows = []
+    if check.sound_fits != formats.YES:
+        if check.picture_fits != formats.NO:
+            rows.append(((False, True), "Convert the sound", "usually a few minutes"))
+        if check.picture_fits != formats.YES:
+            rows.append(((True, True), "Convert the picture and the sound", slow))
+    else:
+        rows.append(((True, False), "Convert the picture", slow))
+    if possible:
+        # Newer Chromecasts play most pictures, but few TVs take Dolby sound.
+        rows.insert(0 if check.sound_fits == formats.YES else len(rows), ((False, False), "Play it as it is", "no waiting"))
+    ready = [any(make) and formats.kept(video, *make).exists() for make, _, _ in rows]
+    verdict = "may not play on this TV" if possible else "this TV can't play that"
+    picked = app.menu(f"{check.about}: {verdict}",
+                      [(label, "ready" if done else detail) for (_, label, detail), done in zip(rows, ready)],
+                      ready.index(True) if True in ready else 0, update=False)
+    return None if picked is None else rows[picked][0]
+
+
+def prepare(app, video, check, make):
+    """Make the .mp4 that the TV plays, showing how far it has come. Returns the formats.Copy, or None for Esc."""
+    copy = formats.Copy(video, FFMPEG, check, *make)
     try:
         frame = 0
         while (done := copy.done()) is not None:
-            app.waiting(frame, f"Repackaging {video.stem} …",
-                        [f"{done:.0%} · The Chromecast can't read .mkv, so this makes a temporary .mp4."], "back")
+            left = (time.time() - copy.began) * (1 - done) / done if done > 0.01 else 0
+            app.waiting(frame, f"{'Converting' if any(make) else 'Repackaging'} {video.stem} …",
+                        [f"{done:.0%}" + (f" · about {left / 60:.0f} min left" if left > 90 else "")], "back")
             frame += 1
             key = app.key(0.1)
             if key == "q":
                 raise ui.Quit
-            if key in ("esc", "left"):
+            if key == "esc" or (key == "left" and not any(make)):
                 copy.remove()
                 return None
         return copy
@@ -698,6 +731,10 @@ def play(app, cast, base, video, subs, active, start, seconds, back, started=lam
                "trackContentId": f"{base}/{i}.vtt", "trackContentType": "text/vtt"}
               for i, s in enumerate(subs, 1)]
 
+    refused = threading.Event()
+    mc.register_status_listener(argparse.Namespace(new_media_status=lambda status: None,
+                                                   load_media_failed=lambda item, code: refused.set()))
+
     def begin():
         mc.play_media(f"{base}/video.mp4", "video/mp4", title=video.stem, current_time=start,
                       media_info={"tracks": tracks, "textTrackStyle": {**STYLE, "fontScale": settings.subtitle_size},
@@ -706,6 +743,8 @@ def play(app, cast, base, video, subs, active, start, seconds, back, started=lam
         for _ in range(60):
             if mc.status.content_id == f"{base}/video.mp4" and mc.status.player_state in ("PLAYING", "PAUSED"):
                 return
+            if refused.is_set():
+                raise Refused(f"The TV can't play {video.name} as it is. Try to convert it, if that is offered.")
             time.sleep(0.5)
         raise Problem(f"The TV did not start playing ({mc.status.player_state}, {mc.status.idle_reason}).{system.FIREWALL}")
 
@@ -783,7 +822,7 @@ def run(app, a):
         a.video = None
     find_videos(a.video)  # complains right away if nothing matches
     vlc = system.MAC and not a.video and any((f / "VLC.app").exists() for f in (Path("/Applications"), Path.home() / "Applications"))
-    mkv.clean_up()
+    formats.clean_up()
     missing = [str(f) for f in settings.folders if not f.is_dir()]
     if missing:
         app.notice(f"Can't find {' or '.join(missing)}. Is the disk connected? The folders are set in {settings.FILE.name}.",
@@ -847,6 +886,14 @@ def watch(app, a, tv, state, vlc):
             if not video.is_file():
                 app.notice(f"{video.name} is gone. Is the disk still connected?", ok=False)
                 continue
+            try:
+                check = app.wait("Checking the video …", lambda: formats.check(video, FFPROBE, model))
+            except formats.Unplayable as e:
+                app.notice(e, ok=False)
+                continue
+            make = choose_format(app, video, check)
+            if make is None:
+                continue
             from_vlc = how == FROM_VLC
             seen = history.get(video)
             # A position and subtitle from the command line belong to the video given there.
@@ -858,13 +905,6 @@ def watch(app, a, tv, state, vlc):
                 if start is None:
                     continue
             last = seen["subtitle"] if seen else None
-            tracks = None
-            if video.suffix.lower() == ".mkv":
-                try:
-                    tracks = app.wait("Reading the video …", lambda: mkv.streams(video, FFPROBE))
-                except mkv.Unplayable as e:
-                    app.notice(e, ok=False)
-                    continue
             broken = []
             try:
                 subs = app.wait("Preparing subtitles …", lambda: subtitles(video, broken))
@@ -895,34 +935,59 @@ def watch(app, a, tv, state, vlc):
                 start = choose_start(app, video, at, "where VLC was")
                 if start is None:
                     continue
-            if tracks:
+            path, ready = video, formats.kept(video, *make)
+            if any(make) and ready.exists():
+                path = ready
+                os.utime(path)  # so that it is kept for another month
+            elif any(make) or not check.direct:
                 try:
-                    copy = repackage(app, video, tracks)
-                except mkv.Unplayable as e:
+                    copy = prepare(app, video, check, make)
+                except formats.Unplayable as e:
                     app.notice(e, ok=False)
                 if not copy:
                     continue
+                path = copy.path
+                if any(make):
+                    took, path = time.time() - copy.began, ready
+                    copy.keep(path)
+                    copy = None
+                    if took > 60:  # the user may have left, so don't just start the TV
+                        key = app.notice(f"{video.stem} is ready", then="play it")
+                        if key == "q":
+                            raise ui.Quit
+                        if key == "esc":
+                            continue
             if from_vlc and at is not None:
                 app.wait("Stopping VLC …", stop_vlc)
             rounds += 1
-            files[f"/{secret}/{rounds}/video.mp4"] = (copy.path if copy else video, "video/mp4")
+            files[f"/{secret}/{rounds}/video.mp4"] = (path, "video/mp4")
             for i, s in enumerate(subs, 1):
                 files[f"/{secret}/{rounds}/{i}.vtt"] = (s[2], "text/vtt; charset=utf-8")
             if not cast:
                 cast = pychromecast.get_chromecast_from_host((ip, port, None, None, tv_name))
                 app.wait(f"Connecting to {tv_name} …", lambda: cast.wait(timeout=15))
             starting.set()
-            position = play(app, cast, f"{base}/{rounds}", video, subs, active, start, a.seconds,
-                            "stop, back to videos", starting.clear)
+            refused = None
+            try:
+                position = play(app, cast, f"{base}/{rounds}", video, subs, active, start, a.seconds,
+                                "stop, back to videos", starting.clear)
+            except Refused as e:
+                refused = e
+                starting.clear()
             files.clear()  # the TV is done with them
             if copy:
                 copy.remove()
                 copy = None
+            if refused:
+                app.notice(refused, ok=False)
+                continue
             if a.seconds:
                 return True
             a.start = a.sub = a.sub_number = a.from_vlc = None
             if how == GIVEN and any(top in video.parents for top in settings.folders):
                 state.given = None  # it is in the list
+            if position is None and any(make):
+                ready.unlink(missing_ok=True)  # watched to the end
             if position is None and not from_vlc:
                 # Ended by itself: move on to the next one in the same folder.
                 rest = [v for v in find_videos(a.video) if v.parent == video.parent]

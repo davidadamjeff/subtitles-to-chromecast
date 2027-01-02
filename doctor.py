@@ -6,7 +6,7 @@ import os, platform, shutil, socket, subprocess, tempfile
 import urllib.request
 from pathlib import Path
 
-import mkv
+import formats
 import settings
 import system
 import ui
@@ -76,7 +76,7 @@ def run(cast):
     try:
         cast.CACHE.mkdir(parents=True, exist_ok=True)
         free = shutil.disk_usage(cast.CACHE).free
-        say(True if free > 5e9 else None, "Disk", f"{free / 1e9:.0f} GB free, for temporary copies of .mkv videos")
+        say(True if free > 5e9 else None, "Disk", f"{free / 1e9:.0f} GB free, for copies of videos the TV can't read")
     except OSError as e:
         say(False, "Disk", f"can't write to {short(cast.CACHE)}: {e.strerror}")
 
@@ -140,9 +140,12 @@ def run(cast):
             say(None, "VLC", "extension not installed. Run install.sh to add it")
     elif system.MAC:
         say(None, "VLC", "not installed, and not needed")
-    leftovers = len(list(mkv.COPIES.glob("*-*")))
+    leftovers = len(list(formats.COPIES.glob("*-*")))
     if leftovers:
-        say(None, "Copies", f"{leftovers} temporary .mkv copies, in use or removed at the next start")
+        say(None, "Copies", f"{leftovers} temporary copies, in use or removed at the next start")
+    converted = [p.stat().st_size for p in formats.KEPT.glob("*.mp4")]
+    if converted:
+        say(None, "Converted", f"{len(converted)} videos, {sum(converted) / 1e9:.1f} GB, kept until watched or for {formats.KEEP_DAYS} days")
 
     print(f"\n  {ui.bad('To fix: ') + ', '.join(failed) if failed else ui.good('Everything needed is in place')}\n")
     return len(failed)

@@ -6,7 +6,8 @@ Play local videos on a Chromecast **with their subtitles**, from a Mac. [Linux](
 
 VLC 3 currently drops subtitles when casting to a Chromecast
 ([VLC issue #19310](https://code.videolan.org/videolan/vlc/-/work_items/19310), marked as fixed for VLC 4). This sends
-the original file plus the subtitles as WebVTT instead, so nothing is re-encoded and the picture quality stays the same.
+the original file plus the subtitles as WebVTT instead, so the picture quality stays the same. Only a video that the
+TV can't play has to be converted, and you're asked first.
 
 ![The launcher's list of videos, with Continue last video at the top](docs/videos.png)
 
@@ -51,6 +52,18 @@ isn't remembered, and the last 5% (at least a minute) counts as finished.
 
 Positions are saved while you watch, so they survive the Mac or TV being switched off. They are kept only on your
 computer, on a Mac in `~/Library/Application Support/subtitles-to-chromecast/positions.json`. Delete the file to forget everything.
+
+### Videos the TV can't play
+
+Each video is checked when you pick it. H.264 picture with AAC sound plays on every Chromecast, and starts right away. For
+anything else you're told what may not work, and can choose:
+
+- **Convert the sound**, for example from Dolby Digital. The picture is copied as it is. Usually a few minutes.
+- **Convert the picture** to H.264, at most full HD. A film can take half an hour or more. HDR colours turn paler.
+- **Play it as it is**, when it depends on the TV. Newer Chromecasts play HEVC, for example.
+
+Converted sound is stereo. Your own file is never changed: the converted copy is kept in
+`~/Library/Caches/subtitles-to-chromecast/converted` until you've watched the video to the end, or for 30 days.
 
 ### Which subtitles are listed
 
@@ -135,7 +148,8 @@ download the new one instead. Earlier versions are in the [changelog](CHANGELOG.
 
 To uninstall, **move your videos out of the folder first**. Then delete it and
 `~/Library/Application Support/org.videolan.vlc/lua/extensions/cast_with_subtitles.lua`. Saved positions are in
-`~/Library/Application Support/subtitles-to-chromecast`.
+`~/Library/Application Support/subtitles-to-chromecast`, and converted
+videos in `~/Library/Caches/subtitles-to-chromecast`.
 
 ## Permissions
 
@@ -201,10 +215,11 @@ The installer shows how to get uv and ffmpeg if they're missing. Put videos in `
 ## Limits
 
 - Mac, and Linux as an experiment. Windows isn't supported.
-- `.mp4`, `.m4v` and `.mkv` only, with codecs the Chromecast can play itself (H.264 and AAC are safe).
+- `.mp4`, `.m4v` and `.mkv` only. [Some have to be converted first](#videos-the-tv-cant-play).
 - The Chromecast can't read `.mkv`, so the launcher first repackages it as a temporary `.mp4`. Picture and sound are copied
   as they are, which usually takes seconds. It needs as much free disk space as the video, and the copy is removed
-  after playing. An `.mkv` with only Dolby or DTS sound can't be played.
+  after playing.
+- The check goes by the format, so a video can still turn out not to work on a certain TV.
 - Text subtitles only: embedded tracks, or `.srt`/`.vtt` files in the same folder as the video.
 - IPv4 only, on purpose: casting to a Chromecast over IPv6 can fail.
 - While a video plays, it and its subtitles are served over plain HTTP to the local network.

@@ -1,7 +1,7 @@
 """The real launcher with a pretend TV, for the tests. Arguments: a folder to work in, then the launcher's own.
 
 The folder gets everything the launcher writes, plus tv.log, which says what the TV was asked to do.
-FAKE_TV changes how the TV behaves: slow, lost or other.
+FAKE_TV changes how the TV behaves: slow, lost, other, or picky, which refuses everything but converted videos.
 """
 import faulthandler, fcntl, os, sys, termios, threading, time, types, urllib.error, urllib.request
 from pathlib import Path
@@ -48,6 +48,9 @@ class Media:
             content_id=self.url, player_state="PLAYING" if self.since else "IDLE", idle_reason=None, duration=6000,
             current_time=now, adjusted_current_time=now, last_updated=int(now), current_subtitle_tracks=self.on)
 
+    def register_status_listener(self, listener):
+        self.listener = listener
+
     def play_media(self, url, kind, current_time=0, media_info=None, **_):
         log("asked to play")
         if MODE == "other":
@@ -57,6 +60,9 @@ class Media:
             threading.Timer(3, lambda: (setattr(self.tv, "app_id", RECEIVER), log("player open"), opened.set())).start()
             opened.wait()
         self.tv.app_id = RECEIVER
+        if MODE == "picky" and not list(launcher.formats.KEPT.glob("*.mp4")):
+            log("refused")
+            return self.listener.load_media_failed(1, 104)
         self.urls.append(url)
         self.url, self.at, self.since = url, current_time, time.time()
         tracks = media_info["tracks"]

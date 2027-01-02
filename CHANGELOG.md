@@ -2,6 +2,13 @@
 
 The newest version is first. Press U in a menu to update, and pick What's new to read this before you do.
 
+## v1.18
+
+- Every video is checked when you pick it. If the TV may not be able to play the picture or the sound, you're told before it starts
+- Offers to convert such a video, or only its sound, which usually takes a few minutes
+- A converted video is kept until you've watched it, so it only has to be converted once
+- If the TV refuses a video, you're back at the list instead of the launcher ending
+
 ## v1.17
 
 - A damaged video, or one that has disappeared, gives a message instead of ending the launcher

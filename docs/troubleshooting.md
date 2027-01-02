@@ -31,19 +31,13 @@ The TV was found, but didn't play the video. Either it couldn't fetch the video,
 - **Linux with `ufw`:** let the TV through: `sudo ufw allow from 192.168.1.50`, with the TV's address.
 - **The format:** try another video. H.264 picture with AAC sound is safe; older Chromecasts can't play HEVC.
 
-## Picture but no sound, or "can't play the sound"
+## Picture but no sound, or sound but no picture
 
-The sound is probably Dolby (AC-3, E-AC-3) or DTS, which many TVs can't play through a Chromecast. This makes a new file
-with AAC sound. The picture is copied as it is:
+The TV can't play one of them. Pick the video again and choose **Convert the sound** or **Convert the picture**. Dolby (AC-3,
+E-AC-3) and HEVC only work on some TVs, and DTS, 10-bit H.264 and older formats such as MPEG-4 (DivX, Xvid) on none.
 
-```bash
-ffmpeg -i "Film.mkv" -map 0:v:0 -map 0:a:0 -map "0:s?" -c copy -c:a aac -ac 2 "Film AAC.mkv"
-```
-
-## "can't play the picture"
-
-Chromecasts can't play 10-bit H.264 or older formats such as MPEG-4 (DivX, Xvid). The video has to be re-encoded, for
-example with [HandBrake](https://handbrake.fr).
+If nothing is offered, the format should work. Then [open an issue](https://github.com/davidadamjeff/subtitles-to-chromecast/issues)
+with the result of `--doctor`.
 
 ## A subtitle isn't listed
 

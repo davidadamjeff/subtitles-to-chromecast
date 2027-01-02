@@ -18,7 +18,7 @@ one direct dependency, `pychromecast`, which `uv` fetches from PyPI along with w
 | `ui.py` | The terminal interface. Uses AppleScript to close the launcher's own Terminal window |
 | `update.py` | `git fetch` and a fast-forward merge from this repo's `main`, then restarts |
 | `history.py` | Saves how far each video was watched |
-| `mkv.py` | Repackages `.mkv` videos as temporary `.mp4` files with ffmpeg, and removes them after playing |
+| `formats.py` | Checks whether the TV can play a video. Uses ffmpeg to repackage `.mkv` as a temporary `.mp4`, and to convert what the TV can't play if the user chooses it |
 | `doctor.py` | `--doctor`: checks the setup without playing anything |
 | `settings.py` | Reads `settings.txt` in this folder, and creates it with the defaults on the first start |
 | `vlc/cast_with_subtitles.lua` | VLC extension. Writes a small script and opens it in Terminal to hand over the video |
@@ -90,6 +90,7 @@ These look like they could be simplified, but each one is there for a reason:
 | The web server skips `HTTPServer`'s name lookup | It takes half a minute on some networks, with a blank screen |
 | Names are compared in one Unicode form and without case | macOS and downloaded files store å in two different ways |
 | Every text file is read and written with `encoding="utf-8"` | Some Linux systems use another encoding by default |
+| A converted video waits for a key before it plays, if it took over a minute | The user may have left the room |
 | A subtitle's temporary file has the process number in its name | Two launchers can prepare the same subtitle at once |
 | `doctor.py` leaves out the TV's name, addresses and the home folder | The result is pasted into public issues |
 
