@@ -90,7 +90,6 @@ These look like they could be simplified, but each one is there for a reason:
 | The web server skips `HTTPServer`'s name lookup | It takes half a minute on some networks, with a blank screen |
 | Names are compared in one Unicode form and without case | macOS and downloaded files store å in two different ways |
 | Every text file is read and written with `encoding="utf-8"` | Some Linux systems use another encoding by default |
-| A converted video waits for a key before it plays, if it took over a minute | The user may have left the room |
 | A subtitle's temporary file has the process number in its name | Two launchers can prepare the same subtitle at once |
 | `doctor.py` leaves out the TV's name, addresses and the home folder | The result is pasted into public issues |
 

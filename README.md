@@ -60,9 +60,9 @@ anything else you're told what may not work, and can choose:
 
 - **Convert the sound**, for example from Dolby Digital. The picture is copied as it is. Usually a few minutes.
 - **Convert the picture** to H.264, at most full HD. A film can take half an hour or more. HDR colours turn paler.
-- **Play it as it is**, when it depends on the TV. Newer Chromecasts play HEVC, for example.
+- **Play it as it is**, when it depends on the TV. Newer Chromecasts play HEVC, for example. Dolby sound may be silent.
 
-Converted sound is stereo. Your own file is never changed: the converted copy is kept in
+The video starts on the TV as soon as the conversion is ready. Converted sound is stereo. Your own file is never changed: the converted copy is kept in
 `~/Library/Caches/subtitles-to-chromecast/converted` until you've watched the video to the end, or for 30 days.
 
 ### Which subtitles are listed

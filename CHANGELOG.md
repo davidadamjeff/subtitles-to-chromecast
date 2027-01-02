@@ -2,6 +2,11 @@
 
 The newest version is first. Press U in a menu to update, and pick What's new to read this before you do.
 
+## v1.19
+
+- Play it as it is now warns that there may be no sound, when the TV may not be able to play the sound
+- A converted video starts on the TV as soon as it's ready, however long it took
+
 ## v1.18
 
 - Every video is checked when you pick it. If the TV may not be able to play the picture or the sound, you're told before it starts

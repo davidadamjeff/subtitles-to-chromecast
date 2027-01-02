@@ -498,7 +498,7 @@ class Launcher(Case):
         self.start()
         self.add("C.mkv", *H264, *AC3)
         self.press("3", "Dolby Digital sound: may not play on this TV")
-        self.assertIn("Play it as it is", self.screen)
+        self.assertRegex(self.screen, r"Play it as it is\W+may have no sound")
         self.press("1", "This video has no subtitles")
         self.press("1", "Playing")
         self.press("\033", "What do you want to watch?")

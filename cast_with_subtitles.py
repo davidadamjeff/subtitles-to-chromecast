@@ -689,7 +689,8 @@ def choose_format(app, video, check):
         rows.append(((True, False), "Convert the picture", slow))
     if possible:
         # Newer Chromecasts play most pictures, but few TVs take Dolby sound.
-        rows.insert(0 if check.sound_fits == formats.YES else len(rows), ((False, False), "Play it as it is", "no waiting"))
+        fits = check.sound_fits == formats.YES
+        rows.insert(0 if fits else len(rows), ((False, False), "Play it as it is", "no waiting" if fits else "may have no sound"))
     ready = [any(make) and formats.kept(video, *make).exists() for make, _, _ in rows]
     verdict = "may not play on this TV" if possible else "this TV can't play that"
     picked = app.menu(f"{check.about}: {verdict}",
@@ -948,15 +949,9 @@ def watch(app, a, tv, state, vlc):
                     continue
                 path = copy.path
                 if any(make):
-                    took, path = time.time() - copy.began, ready
+                    path = ready
                     copy.keep(path)
                     copy = None
-                    if took > 60:  # the user may have left, so don't just start the TV
-                        key = app.notice(f"{video.stem} is ready", then="play it")
-                        if key == "q":
-                            raise ui.Quit
-                        if key == "esc":
-                            continue
             if from_vlc and at is not None:
                 app.wait("Stopping VLC …", stop_vlc)
             rounds += 1
